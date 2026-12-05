@@ -1,6 +1,6 @@
 # Case study: automating grant screening for a small NGO
 
-**Context.** Group capstone for a simulated client (a Nigerian community health NGO). I built the n8n implementation.
+**Context.** Group capstone for a simulated client (a Nigerian community health NGO). My role: Technical Team Lead & Lead Developer; I led the technical design and primarily built the n8n implementation.
 
 **Problem.** Funding calls are spread across many sites, important rules hide in long PDF guidelines, and many calls look relevant but are legally impossible for the organisation (for example, US 501(c)(3)-only). Staff time is wasted reading and drafting for grants that were never winnable.
 
