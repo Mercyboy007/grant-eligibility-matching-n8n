@@ -2,7 +2,7 @@
 
 An n8n system that finds funding opportunities, reads the eligibility rules (including those buried in attached PDFs), scores each one against an organisation's profile, drafts a first-pass proposal, and emails a ranked shortlist.
 
-> **Context:** Group capstone project from the TechCrush AI Automation bootcamp, built for a **simulated client**: G12 Community Health Initiative (G12-CHI), a fictional Nigerian health NGO. **My role: I built the n8n workflow implementation.** The profile and scenarios are illustrative, not a real client engagement.
+> **Context:** Group capstone project from the TechCrush AI Automation bootcamp, built for a **simulated client**: G12 Community Health Initiative (G12-CHI), a fictional Nigerian health NGO. **My role: Technical Team Lead & Lead Developer; I led the technical design and primarily built the n8n implementation.** The profile and scenarios are illustrative, not a real client engagement.
 
 ## The problem
 Small NGOs lose a lot of time to grants they can't win: funding is scattered across portals, key criteria sit inside 20+ page PDFs, and some calls are restricted to US 501(c)(3) entities or to organisations with much larger budgets. Proposal boilerplate also gets rewritten again and again.
