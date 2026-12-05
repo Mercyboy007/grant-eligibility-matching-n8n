@@ -1,0 +1,131 @@
+{
+  "name": "G12-CHI Grant Automation - Error Report & Slack Alert Workflow",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "ad4fb813-dc10-4668-803a-c93b78e185e7",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        -592,
+        1056
+      ],
+      "notes": "Fires automatically when any node in the attached workflow throws an unhandled error."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Enhanced Diagnostics Engine for G12-CHI Grant Pipeline\nconst errorData = $input.first().json;\n\nconst execution = errorData.execution || {};\nconst workflow = errorData.workflow || {};\nconst err = execution.error || {};\n\nconst workflowName = workflow.name || \"G12-CHI Grant-Eligibility Matching Workflow\";\nconst workflowId = workflow.id || \"zkdnKLFAWNY1fmGm\";\nconst executionId = execution.id || \"N/A\";\nconst executionUrl = execution.url || (\"http://localhost:5678/execution/\" + executionId);\nconst failedNode = (err.node && err.node.name) || execution.lastNodeExecuted || \"Unknown Node\";\nconst failedNodeType = (err.node && err.node.type) || \"Unknown Type\";\nconst errorMessage = err.message || err.description || \"An unexpected error occurred during workflow execution.\";\nconst errorName = err.name || \"WorkflowExecutionError\";\nconst timestamp = new Date().toISOString();\n\n// Detect specific failure categories and generate clear, actionable fixes\nlet category = \"CRITICAL_PIPELINE_ERROR\";\nlet remediation = \"Inspect node inputs and review workflow logs in n8n.\";\nlet severityColor = \"#E01E5A\"; // Red\n\nconst errStr = (errorMessage + \" \" + failedNode).toLowerCase();\n\nif (errStr.includes(\"api key not valid\") || errStr.includes(\"401\") || errStr.includes(\"invalid authentication\") || errStr.includes(\"access_token_type_unsupported\")) {\n  category = \"🔑 GOOGLE GEMINI API KEY INVALID\";\n  remediation = \"API Key Error: Your Google AI Studio API key is invalid, inactive, or not authorized for Gemini. Go to Google AI Studio (aistudio.google.com), generate a fresh API key, and update your 'Google Gemini(PaLM) Api account' credentials in n8n.\";\n} else if (errStr.includes(\"gemini-3\") || errStr.includes(\"not found\") || errStr.includes(\"is not supported\")) {\n  category = \"🤖 UNSUPPORTED MODEL SELECTION\";\n  remediation = \"Model Selection Error: The model name is invalid or preview-only. In 'Google Gemini Chat Model', change the model dropdown to 'models/gemini-1.5-flash' or 'models/gemini-2.0-flash'.\";\n} else if (errStr.includes(\"fetch failed\") || errStr.includes(\"etimedout\") || errStr.includes(\"socket\")) {\n  category = \"🌐 NETWORK / TIMEOUT ERROR\";\n  remediation = \"Connection drop or API timeout: The LLM or scraper endpoint timed out. Retry the execution or increase timeout limits.\";\n} else if (errStr.includes(\"429\") || errStr.includes(\"quota\") || errStr.includes(\"resource has been exhausted\")) {\n  category = \"⏳ API RATE LIMIT EXCEEDED\";\n  severityColor = \"#ECB22E\";\n  remediation = \"Google AI Studio RPM/TPM limit hit: Add a delay between batch items or verify API billing quota tier.\";\n} else if (errStr.includes(\"firecrawl\") || errStr.includes(\"scrape\")) {\n  category = \"🕷️ SCRAPER FAILURE\";\n  remediation = \"Firecrawl scraping error: Verify your Firecrawl API key balance, or verify the target website URL.\";\n} else if (errStr.includes(\"postgres\") || errStr.includes(\"pgvector\") || errStr.includes(\"econnrefused\")) {\n  category = \"🐘 DATABASE / PGVECTOR FAILURE\";\n  remediation = \"Postgres connection refused: Ensure Docker container 'pgvector-db' is running on port 5434 and credentials are valid.\";\n} else if (errStr.includes(\"gmail\") || errStr.includes(\"smtp\")) {\n  category = \"📧 EMAIL DISPATCH FAILURE\";\n  remediation = \"Digest email delivery failed: Reconnect your Gmail OAuth2 credential in n8n or check recipient email syntax.\";\n}\n\n// Clean markdown message for Slack (properly escaped strings)\nconst slackText = \n\"*🚨 G12-CHI Grant Automation Failure*\\n\" +\n\"• *Workflow:* \" + workflowName + \"\\n\" +\n\"• *Category:* `\" + category + \"`\\n\" +\n\"• *Failing Node:* *`\" + failedNode + \"`* (\" + failedNodeType + \")\\n\" +\n\"• *Time:* `\" + timestamp + \"`\\n\\n\" +\n\"*Error Details:*\\n```\\n\" + errorMessage.substring(0, 450) + \"\\n```\\n\\n\" +\n\"*💡 Actionable Fix:*\\n\" + remediation + \"\\n\\n\" +\n\"👉 *<\" + executionUrl + \"|Open Execution #\" + executionId + \" in n8n>*\\n\";\n\n// Rich Slack Block Kit\nconst slackBlocks = [\n  {\n    \"type\": \"header\",\n    \"text\": {\n      \"type\": \"plain_text\",\n      \"text\": \"🚨 Grant Pipeline Execution Failure\",\n      \"emoji\": true\n    }\n  },\n  {\n    \"type\": \"section\",\n    \"fields\": [\n      {\n        \"type\": \"mrkdwn\",\n        \"text\": \"*Workflow:*\\n\" + workflowName\n      },\n      {\n        \"type\": \"mrkdwn\",\n        \"text\": \"*Category:*\\n\" + category\n      },\n      {\n        \"type\": \"mrkdwn\",\n        \"text\": \"*Failing Step:*\\n`\" + failedNode + \"`\"\n      },\n      {\n        \"type\": \"mrkdwn\",\n        \"text\": \"*Timestamp:*\\n`\" + timestamp.replace('T', ' ').substring(0, 19) + \" UTC`\"\n      }\n    ]\n  },\n  {\n    \"type\": \"section\",\n    \"text\": {\n      \"type\": \"mrkdwn\",\n      \"text\": \"*Error Details:*\\n```\" + errorMessage.substring(0, 450) + \"```\"\n    }\n  },\n  {\n    \"type\": \"section\",\n    \"text\": {\n      \"type\": \"mrkdwn\",\n      \"text\": \"*💡 Actionable Diagnosis & Solution:*\\n\" + remediation\n    }\n  },\n  {\n    \"type\": \"actions\",\n    \"elements\": [\n      {\n        \"type\": \"button\",\n        \"text\": {\n          \"type\": \"plain_text\",\n          \"text\": \"🔍 Inspect Failed Execution #\" + executionId,\n          \"emoji\": true\n        },\n        \"url\": executionUrl,\n        \"style\": \"danger\"\n      }\n    ]\n  }\n];\n\nreturn [\n  {\n    json: {\n      workflow_name: workflowName,\n      workflow_id: workflowId,\n      execution_id: executionId,\n      execution_url: executionUrl,\n      failed_node: failedNode,\n      category: category,\n      error_message: errorMessage,\n      remediation: remediation,\n      severity_color: severityColor,\n      timestamp: timestamp,\n      slack_text: slackText,\n      slack_blocks: slackBlocks\n    }\n  }\n];"
+      },
+      "id": "ae03efa6-71b8-406c-8fdf-244b57dd4f4b",
+      "name": "Format Error Diagnostics1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -368,
+        1056
+      ],
+      "notes": "Categorizes error, suggests immediate fix, and formats clean Slack payload."
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C0C6CU5JK7G",
+          "mode": "list",
+          "cachedResultName": "grant-report-channel"
+        },
+        "text": "={{ $json.slack_text }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": true
+        }
+      },
+      "id": "e0a45d2d-0645-43d0-847c-7faf95ff3c67",
+      "name": "Send Slack Notification (OAuth)1",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        -144,
+        1056
+      ],
+      "webhookId": "7fcf772e-034c-4b62-936e-c5a82e246c97",
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "SLACK_OAUTH2_CREDENTIALS_PLACEHOLDER",
+          "name": "Slack account 2"
+        }
+      },
+      "continueOnFail": true,
+      "notes": "Sends alert via Slack Bot token. Connect your Slack credentials here."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Phase 6 — Audit Logging: Record Error to Telemetry Table\nconst data = $input.first().json;\n\nconst logRecord = {\n  event: \"WORKFLOW_ERROR_ALERT_DISPATCHED\",\n  timestamp: data.timestamp || new Date().toISOString(),\n  organization: \"G12 Community Health Initiative (G12-CHI)\",\n  workflow_name: data.workflow_name,\n  execution_id: data.execution_id,\n  failed_node: data.failed_node,\n  category: data.category,\n  error_message: data.error_message,\n  remediation: data.remediation,\n  alert_channel: \"Slack (#grant-alerts)\",\n  status: \"ALERTED\"\n};\n\nconsole.log(\"=== [G12-CHI Incident Log] Error Dispatched to Slack ===\");\nconsole.log(JSON.stringify(logRecord, null, 2));\n\nreturn [{ json: logRecord }];"
+      },
+      "id": "7f9c569d-33b8-451e-9a79-67165aa00982",
+      "name": "Log Incident to Audit Table1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        80,
+        1056
+      ],
+      "notes": "Records failure telemetry and alert status into audit log."
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Format Error Diagnostics1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Error Diagnostics1": {
+      "main": [
+        [
+          {
+            "node": "Send Slack Notification (OAuth)1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Slack Notification (OAuth)1": {
+      "main": [
+        [
+          {
+            "node": "Log Incident to Audit Table1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "SEntgroHBBeOuXdQ",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "e1b102a8-0c94-4609-a06c-500eda74d75c",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "REDACTED"
+  },
+  "nodeGroups": [],
+  "id": "SEntgroHBBeOuXdQ",
+  "tags": []
+}

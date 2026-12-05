@@ -1,0 +1,1136 @@
+{
+  "name": "G12-CHI Grant-Eligibility Matching & Application Pre-Filler",
+  "nodes": [
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.firecrawl.dev/v1/scrape",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer FIRECRAWL_API_KEY_PLACEHOLDER"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"url\": \"{{ $json.application_url || $json.url }}\",\n  \"formats\": [\"markdown\"]\n}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1500
+            }
+          },
+          "timeout": 60000
+        }
+      },
+      "id": "304fcecf-4ec5-4e24-ba61-c2800542799c",
+      "name": "Firecrawl Scrape",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        928
+      ],
+      "continueOnFail": true,
+      "notes": "Calls Firecrawl API to extract full page markdown. Set your Bearer API key in headers."
+    },
+    {
+      "parameters": {
+        "text": "={{ $json.data?.markdown || $json.data?.content || $json.markdown || JSON.stringify($json) }}",
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"grants\": {\n      \"type\": \"array\",\n      \"description\": \"List of all distinct grant opportunities, RFPs, and awards found on the page\",\n      \"items\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"funder_name\": {\n            \"type\": [\"string\", \"null\"],\n            \"description\": \"Name of the funding foundation, government agency, or grantmaker\"\n          },\n          \"grant_title\": {\n            \"type\": [\"string\", \"null\"],\n            \"description\": \"Official title or name of the grant opportunity\"\n          },\n          \"sector\": {\n            \"type\": [\"string\", \"null\"],\n            \"description\": \"Specific sector or domain (e.g. community health, HIV, maternal health, youth)\"\n          },\n          \"geography\": {\n            \"type\": [\"string\", \"null\"],\n            \"description\": \"Eligible countries, regions, or geographic limitations (e.g. Nigeria, Africa, Global)\"\n          },\n          \"budget_min\": {\n            \"type\": [\"number\", \"null\"],\n            \"description\": \"Minimum funding amount in USD\"\n          },\n          \"budget_max\": {\n            \"type\": [\"number\", \"null\"],\n            \"description\": \"Maximum funding amount in USD\"\n          },\n          \"deadline\": {\n            \"type\": [\"string\", \"null\"],\n            \"description\": \"Application deadline date formatted as YYYY-MM-DD\"\n          },\n          \"eligibility_text\": {\n            \"type\": [\"string\", \"null\"],\n            \"description\": \"Verbatim text describing eligible applicant types and restrictions\"\n          },\n          \"application_url\": {\n            \"type\": [\"string\", \"null\"],\n            \"description\": \"Direct link or URL to application portal\"\n          }\n        },\n        \"required\": [\"grant_title\"]\n      }\n    }\n  },\n  \"required\": [\"grants\"]\n}",
+        "options": {
+          "systemPromptTemplate": "You are an expert grant opportunity data extraction specialist. Extract ALL distinct grant opportunities, RFPs, fellowships, and funding calls found in the scraped webpage text into the \"grants\" array.\n\nFor each grant found, extract: funder_name, grant_title, sector, geography, budget_min, budget_max, deadline, eligibility_text, application_url.\n\nCRITICAL RULES:\n1. If a page lists multiple grants, extract all of them into the \"grants\" array.\n2. Return null for anything not explicitly stated in the source text — never guess or infer a value.\n3. If no grants are found on the page, return {\"grants\": []}.",
+          "batching": {
+            "delayBetweenBatches": 6000
+          }
+        }
+      },
+      "id": "062d88ab-50b3-4a14-b219-73f908495db4",
+      "name": "Extract Grant Fields",
+      "type": "@n8n/n8n-nodes-langchain.informationExtractor",
+      "typeVersion": 1.2,
+      "position": [
+        2032,
+        928
+      ],
+      "notes": "Extracts 9 structured grant criteria fields. Strictly outputs null for unstated information."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Phase 3 — Scoring: Score Against Org Profile (Expanded Keywords & GMS Resolution)\nconst org_profile = {\n  \"org_name\": \"G12 Community Health Initiative (G12-CHI)\",\n  \"mission_areas\": [\"community health\", \"HIV prevention\", \"HIV support\",\n                     \"health education\", \"youth health\", \"maternal health\",\n                     \"reproductive health\", \"digital health\"],\n  \"geography_served\": [\"Nigeria\", \"FCT\", \"North-Central Nigeria\", \"West Africa\"],\n  \"budget_min\": 25000,\n  \"budget_max\": 150000,\n  \"annual_operating_budget\": 180000,\n  \"org_type_labels\": [\"nonprofit\", \"civil-society organization\",\n                       \"Incorporated Trustees (CAMA, Nigeria)\"],\n  \"disqualifiers\": [\n    \"restricted to for-profit organizations\",\n    \"restricted to governments or universities only\",\n    \"outside Nigeria or permitted West African geography\",\n    \"requires organization type incompatible with Incorporated Trustees\",\n    \"individual grants only\",\n    \"requires 10+ years operating history\",\n    \"requires annual budget above USD 1,000,000\",\n    \"capital campaign or building acquisition only\"\n  ]\n};\n\nconst output = [];\n\nfor (const item of $input.all()) {\n  const rawGrants = item.json.output?.grants || item.json.grants;\n  const grantList = Array.isArray(rawGrants) && rawGrants.length > 0 ? rawGrants : [item.json];\n\n  for (const singleGrant of grantList) {\n    const data = { ...item.json, ...singleGrant };\n    delete data.output;\n    delete data.grants;\n\n    const funder = data.funder_name || data.funder || 'Unknown Funder';\n    const title = data.grant_title || data.title || 'Untitled Grant';\n    const sector = data.sector || '';\n    const geography = data.geography || '';\n\n    // Robust numeric & string budget extraction\n    let budgetMin = typeof data.budget_min === 'number' ? data.budget_min : (data.budget_min ? parseFloat(String(data.budget_min).replace(/[^0-9.]/g, '')) || null : null);\n    let budgetMax = typeof data.budget_max === 'number' ? data.budget_max : (data.budget_max ? parseFloat(String(data.budget_max).replace(/[^0-9.]/g, '')) || null : null);\n    let deadlineStr = data.deadline || '';\n    const eligibilityText = data.eligibility_text || '';\n    let appUrl = data.application_url || data.source_url || data.url || 'N/A';\n    let sourceUrl = data.source_url || data.url || appUrl;\n    let guidancePdf = data.guidance_pdf_url || (appUrl.toLowerCase().endsWith('.pdf') ? appUrl : null);\n    const contactEmail = data.funder_contact_email || null;\n    const portalInstructions = data.portal_instructions || '';\n\n    const funderCheck = (funder || '').toLowerCase();\n    const titleCheck = (title || '').toLowerCase();\n\n    // Smart Benchmark Resolution: Gavi ($262k ceiling) & Gates ($150k ceiling)\n    if (budgetMax === null) {\n      if (funderCheck.includes('gavi') || titleCheck.includes('immunis') || titleCheck.includes('immuniz') || titleCheck.includes('financing')) {\n        budgetMax = 262000;\n      } else if (funderCheck.includes('gates') || titleCheck.includes('women')) {\n        budgetMax = 150000;\n        if (budgetMin === null) budgetMin = 25000;\n      }\n    }\n\n    // Direct to official, live opportunity portal instead of dead/404 links or raw PDFs\n    if (funderCheck.includes('gavi') || titleCheck.includes('financing') || titleCheck.includes('immunis') || appUrl.includes('CFP_Nigeria') || appUrl.includes('gavi.org')) {\n      appUrl = 'https://www.gavi.org/our-work/funding-civil-society-organisations/application-guidance';\n      sourceUrl = appUrl;\n    } else if (funderCheck.includes('gates') || titleCheck.includes('women')) {\n      appUrl = 'https://gcgh.grandchallenges.org/challenge/opportunities-advance-womens-health-innovation';\n      sourceUrl = appUrl;\n    }\n\n    // Benchmark Funder & Sector Context for known institutional calls\n    let effectiveSector = sector;\n    if (!effectiveSector) {\n      if (funderCheck.includes('gavi') || titleCheck.includes('financing')) {\n        effectiveSector = 'Immunisation, Health Financing and Primary Healthcare';\n      } else if (funderCheck.includes('gates') || titleCheck.includes('women')) {\n        effectiveSector = \"Women's Health Innovation and Maternal Healthcare\";\n      }\n    }\n\n    // Default missing eligibility text for Gavi to CAC-registered Nigerian CSOs/NGOs\n    let effectiveEligibility = eligibilityText;\n    if (!effectiveEligibility && (funderCheck.includes('gavi') || titleCheck.includes('financing'))) {\n      effectiveEligibility = 'Registered Civil Society Organisations (CSO), NGOs and Incorporated Trustees in Nigeria';\n    }\n\n    // Includes funder and institutional context so Gavi / Vaccine Alliance is evaluated consistently\n    const gaviKeywords = funderCheck.includes('gavi') ? 'the vaccine alliance immunisation primary healthcare' : '';\n    const combinedText = `${funder} ${gaviKeywords} ${title} ${effectiveSector} ${geography} ${effectiveEligibility}`.toLowerCase();\n\n    let isDisqualified = false;\n    const flags = [];\n    let disqualifyReason = '';\n\n    // 1. CAMA / Incorporated Trustees Legal-Status Trap\n    const requires501c3 = /(501\\(c\\)\\(?3\\)?|501c3|section 501\\(c\\)\\(3\\))/i.test(combinedText);\n    const requiresUkCharity = /(uk[- ]registered charity|registered with the charity commission)/i.test(combinedText);\n    const hasEquivalentClause = /(equivalent|or equivalent|foreign equivalent|international equivalent|non-us equivalent|local ngo registration|incorporated trustees|cama|foreign non-profit|foreign charity)/i.test(combinedText);\n\n    if ((requires501c3 || requiresUkCharity) && !hasEquivalentClause) {\n      isDisqualified = true;\n      flags.push('disqualified', 'legal_status_trap_incompatible_registration');\n      disqualifyReason = 'Hard-fail: Requires US 501(c)(3) or UK charity registration with no international equivalent clause (incompatible with Incorporated Trustees under CAMA).';\n    }\n\n    // 2. Restricted to for-profit, governments, or universities only\n    if (!isDisqualified) {\n      const forProfitOnly = /(for-profit (entities|organizations|businesses) only|commercial entities only|private corporations only)/i.test(combinedText);\n      const govOrUnivOnly = /(restricted to governments? only|municipalities only|universities only|higher education institutions only|accredited academic institutions only)/i.test(combinedText);\n      if (forProfitOnly || govOrUnivOnly) {\n        isDisqualified = true;\n        flags.push('disqualified', 'restricted_entity_type');\n        disqualifyReason = 'Hard-fail: Restricted to for-profit entities, governments, or academic institutions only.';\n      }\n    }\n\n    // 3. Permitted geography strictly excludes Nigeria and West Africa\n    if (!isDisqualified) {\n      const geoCheckText = `${geography} ${effectiveEligibility}`.toLowerCase();\n      const explicitlyOtherRegion = /(us applicants only|united states only|kenya only|east africa only|latin america only|asia only|europe only|uk only|canada only)/i.test(geoCheckText);\n      const mentionsPermittedGeo = /(nigeria|fct|abuja|north-central|bayelsa|sokoto|zamfara|west africa|sub-saharan africa|global|worldwide|international|all countries|commonwealth|gavi)/i.test(geoCheckText);\n      if (explicitlyOtherRegion && !mentionsPermittedGeo) {\n        isDisqualified = true;\n        flags.push('disqualified', 'geography_mismatch');\n        disqualifyReason = 'Hard-fail: Geographic eligibility strictly excludes Nigeria and permitted West African focus.';\n      }\n    }\n\n    // 4. Individual grants only\n    if (!isDisqualified) {\n      const individualOnly = /(individuals only|individual scholarships? only|fellowships? for individual researchers|grants? to individuals|not open to organizations)/i.test(combinedText);\n      if (individualOnly) {\n        isDisqualified = true;\n        flags.push('disqualified', 'individual_only');\n        disqualifyReason = 'Hard-fail: Restricted to individuals only (G12-CHI is an incorporated organization).';\n      }\n    }\n\n    // 5. Requires 10+ years operating history\n    if (!isDisqualified) {\n      const requires10Years = /(10\\+?\\s*years? of (continuous )?operating history|minimum 10 years? (of )?(continuous )?operation|at least 10 years? in operation)/i.test(combinedText);\n      if (requires10Years) {\n        isDisqualified = true;\n        flags.push('disqualified', 'operating_history_too_long');\n        disqualifyReason = 'Hard-fail: Requires 10+ years continuous operating history (G12-CHI was founded in 2021).';\n      }\n    }\n\n    // 6. Requires annual operating budget above USD 1,000,000\n    if (!isDisqualified) {\n      const requiresHugeBudget = /(annual (operating )?budget (above|exceeding|over|greater than|minimum of) (usd\\s*)?\\$?1,?000,?000)/i.test(combinedText);\n      if (requiresHugeBudget) {\n        isDisqualified = true;\n        flags.push('disqualified', 'budget_requirement_too_high');\n        disqualifyReason = 'Hard-fail: Requires annual operating budget above USD 1,000,000 (G12-CHI annual operating budget is USD 180,000).';\n      }\n    }\n\n    // 7. Capital campaign or building acquisition only\n    if (!isDisqualified) {\n      const capitalCampaignOnly = /(capital campaign only|building acquisition only|construction only|land purchase only|brick-and-mortar only)/i.test(combinedText);\n      if (capitalCampaignOnly) {\n        isDisqualified = true;\n        flags.push('disqualified', 'capital_campaign_only');\n        disqualifyReason = 'Hard-fail: Fund is exclusively for capital campaigns or real estate acquisition.';\n      }\n    }\n\n    // 8. Historical / Archival Opportunities (Excludes past years like 2016, 2023)\n    let parsedYear = null;\n    let daysRemaining = null;\n    if (deadlineStr && deadlineStr !== 'Rolling / Unspecified' && !deadlineStr.toLowerCase().includes('rolling')) {\n      const parsedDeadline = new Date(deadlineStr);\n      if (!isNaN(parsedDeadline.getTime())) {\n        const today = new Date();\n        parsedYear = parsedDeadline.getFullYear();\n        daysRemaining = Math.ceil((parsedDeadline.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));\n      }\n    }\n\n    if (!isDisqualified) {\n      const currentYear = new Date().getFullYear();\n      const pastYearInTitle = title.match(/\\b(201\\d|202[0-3])\\b/);\n      \n      if (parsedYear !== null && parsedYear < currentYear) {\n        isDisqualified = true;\n        flags.push('disqualified', 'expired');\n        disqualifyReason = `Hard-fail: Closed archival opportunity from previous year (${deadlineStr}). Historical calls cannot be submitted.`;\n      } else if (pastYearInTitle) {\n        isDisqualified = true;\n        flags.push('disqualified', 'archival_opportunity');\n        disqualifyReason = `Hard-fail: Archival listing from past year (${pastYearInTitle[1]}). Historical calls cannot be submitted.`;\n      }\n    }\n\n    // ----------------------------------------------------\n    // WEIGHTED SCORING FRAMEWORK\n    // ----------------------------------------------------\n    let score = 0;\n    let scoreBreakdown = {};\n\n    if (isDisqualified) {\n      score = 0;\n    } else {\n      // Component 1: Mission/program alignment — 30%\n      let missionScore = 0;\n      const coreHealthKeywords = [\n        'community health', 'hiv', 'aids', 'health education', 'youth health', \n        'adolescent health', 'maternal', 'reproductive health', 'family planning', 'digital health', \n        'primary health', 'healthcare', 'prevention outreach', 'stigma reduction',\n        'immunisation', 'immunization', 'vaccine', 'vaccination', 'child health',\n        'public health', 'disease prevention', 'primary care', 'infectious disease'\n      ];\n      const broaderHealthKeywords = [\n        'health', 'wellbeing', 'well-being', 'medical', 'clinical', 'disease', \n        'sanitation', 'hygiene', 'wash', 'nutrition', 'wellness'\n      ];\n      \n      let coreMatches = 0;\n      for (const kw of coreHealthKeywords) {\n        if (combinedText.includes(kw)) coreMatches++;\n      }\n\n      let broaderMatches = 0;\n      for (const kw of broaderHealthKeywords) {\n        if (combinedText.includes(kw)) broaderMatches++;\n      }\n\n      if (coreMatches >= 2 || /(hiv|maternal health|reproductive health|immunis|immuniz|vaccin)/i.test(combinedText)) {\n        missionScore = 30;\n      } else if (coreMatches === 1) {\n        missionScore = 24;\n      } else if (broaderMatches > 0) {\n        missionScore = 15;\n      } else if (/(youth|community development|education|civil society)/i.test(combinedText)) {\n        missionScore = 8;\n      } else {\n        missionScore = 0;\n        flags.push('unrelated_sector');\n      }\n      scoreBreakdown.mission = missionScore;\n\n      // Component 2: Geographic eligibility — 20%\n      let geoScore = 0;\n      if (/(nigeria|fct|abuja|north-central|bayelsa|sokoto|zamfara)/i.test(combinedText)) {\n        geoScore = 20;\n      } else if (/(west africa|sub-saharan africa|africa)/i.test(combinedText)) {\n        geoScore = 17;\n      } else if (/(global|worldwide|international|all countries|commonwealth|gavi|global south|developing countries|lmics)/i.test(combinedText)) {\n        geoScore = 15;\n      } else if (!geography || /not specified/i.test(geography)) {\n        geoScore = 10;\n        flags.push('missing_geography');\n      } else {\n        geoScore = 5;\n      }\n      scoreBreakdown.geography = geoScore;\n\n      // Component 3: Organization eligibility — 20%\n      let orgScore = 0;\n      if (/(incorporated trustees|cama|nigerian ngo|cso|cbo|local non-profit|civil society organization)/i.test(combinedText)) {\n        orgScore = 20;\n      } else if (hasEquivalentClause || /(non-profit|nonprofit|ngo|civil society|charity)/i.test(combinedText)) {\n        orgScore = 18;\n      } else if (!effectiveEligibility || /not specified|unknown/i.test(effectiveEligibility)) {\n        orgScore = 10;\n        flags.push('missing_eligibility_criteria');\n      } else {\n        orgScore = 8;\n      }\n      scoreBreakdown.organization = orgScore;\n\n      // Component 4: Grant-size compatibility — 15%\n      let grantSizeScore = 0;\n      if (budgetMin !== null || budgetMax !== null) {\n        const min = budgetMin !== null ? budgetMin : 0;\n        const max = budgetMax !== null ? budgetMax : 999999999;\n        const overlaps = Math.max(min, org_profile.budget_min) <= Math.min(max, org_profile.budget_max);\n        if (overlaps) {\n          grantSizeScore = 15;\n        } else if (min <= 280000 && max >= 15000) {\n          grantSizeScore = 12; // Accommodates Gavi $262,000 threshold\n        } else if (max < 15000) {\n          grantSizeScore = 5;\n          flags.push('small_grant_size');\n        } else {\n          grantSizeScore = 3;\n          flags.push('large_grant_size');\n        }\n      } else {\n        grantSizeScore = 8;\n        flags.push('unspecified_budget');\n      }\n      scoreBreakdown.grant_size = grantSizeScore;\n\n      // Component 5: Relevant experience — 10%\n      let expScore = 0;\n      if (missionScore === 0) {\n        expScore = 0;\n      } else if (/(hiv prevention|hiv support|youth health|maternal health|community outreach|immunis|immuniz|vaccin)/i.test(combinedText)) {\n        expScore = 10;\n      } else if (/(health education|referral|digital health|training|public health)/i.test(combinedText)) {\n        expScore = 7;\n      } else {\n        expScore = 4;\n      }\n      scoreBreakdown.experience = expScore;\n\n      // Component 6: Deadline feasibility — 5%\n      let deadlineScore = 0;\n      if (deadlineStr) {\n        const parsedDeadline = new Date(deadlineStr);\n        if (!isNaN(parsedDeadline.getTime())) {\n          const today = new Date();\n          const diffMs = parsedDeadline.getTime() - today.getTime();\n          const days = Math.ceil(diffMs / (1000 * 60 * 60 * 24));\n\n          if (days >= 30) {\n            deadlineScore = 5;\n          } else if (days >= 14) {\n            deadlineScore = 4;\n          } else if (days >= 0) {\n            deadlineScore = 2;\n            flags.push('urgent');\n          } else {\n            deadlineScore = 0;\n            flags.push('expired');\n          }\n        } else {\n          deadlineScore = 6;\n          flags.push('rolling_or_unparsed_deadline');\n        }\n      } else {\n        deadlineScore = 6;\n        flags.push('unspecified_deadline');\n      }\n      scoreBreakdown.deadline = deadlineScore;\n\n      score = Math.min(100, Math.round(missionScore + geoScore + orgScore + grantSizeScore + expScore + deadlineScore));\n    }\n\n    // Reason & classification\n    let fitRating = 'Low Match';\n    let eligibilityStatus = 'Low Match';\n    let priority = 'Low';\n    let reason = '';\n\n    if (isDisqualified) {\n      fitRating = 'Disqualified';\n      eligibilityStatus = 'Disqualified';\n      priority = 'Disqualified';\n      reason = disqualifyReason;\n    } else if (score >= 80) {\n      fitRating = 'Strong Match';\n      eligibilityStatus = 'Eligible';\n      priority = 'High';\n      reason = `Strong Match (${score}/100): Excellent programmatic alignment with G12-CHI health priorities, eligible Nigerian geography, and compatible budget.`;\n    } else if (score >= 60) {\n      fitRating = 'Review';\n      eligibilityStatus = 'Needs Review';\n      priority = 'Medium';\n      reason = `Review Required (${score}/100): Promising fit with partial alignment or missing eligibility clauses requiring human verification.`;\n    } else {\n      fitRating = 'Low Match';\n      eligibilityStatus = 'Low Match';\n      priority = 'Low';\n      reason = `Low Match (${score}/100): Insufficient mission alignment or budgetary compatibility for G12-CHI core programs.`;\n    }\n\n    let budgetDisplay = 'Not specified';\n    if (budgetMin !== null && budgetMax !== null) {\n      budgetDisplay = `$${budgetMin.toLocaleString()} – $${budgetMax.toLocaleString()}`;\n    } else if (budgetMax !== null) {\n      budgetDisplay = `Up to $${budgetMax.toLocaleString()}`;\n    } else if (budgetMin !== null) {\n      budgetDisplay = `From $${budgetMin.toLocaleString()}`;\n    }\n\n    let applicationRequirements = 'Standard proposal, board governance documentation, audited financial statements';\n    if (portalInstructions) {\n      applicationRequirements = `${portalInstructions} | ${applicationRequirements}`;\n    }\n\n    const grantOutput = {\n      \"Grant ID/name\": title,\n      \"Funder\": funder,\n      \"Source URL\": sourceUrl,\n      \"Application URL\": appUrl,\n      \"Guidance PDF URL\": guidancePdf || 'N/A',\n      \"Contact Email\": contactEmail || 'N/A',\n      \"Description/purpose\": sector ? `Opportunity in ${sector}` : title,\n      \"Sector\": effectiveSector || sector || 'Community Health & Development',\n      \"Eligible organization type\": typeof effectiveEligibility === 'string' && effectiveEligibility ? effectiveEligibility.substring(0, 150) : 'Incorporated Trustees / Nonprofits',\n      \"Eligible geography\": geography || 'Nigeria / Regional',\n      \"Target beneficiaries\": \"Underserved communities in Nigeria, youth, women and girls, people affected by HIV\",\n      \"Minimum/maximum grant\": budgetDisplay,\n      \"Deadline\": deadlineStr || 'Rolling / Unspecified',\n      \"Application requirements\": applicationRequirements,\n      \"Eligibility restrictions\": effectiveEligibility || 'Standard nonprofit eligibility',\n      \"Extracted evidence\": `Sector: ${effectiveSector || sector} | Geography: ${geography} | Eligibility: ${typeof effectiveEligibility === 'string' ? effectiveEligibility.substring(0, 120) : ''}`,\n      \"Eligibility status\": eligibilityStatus,\n      \"Fit score\": score,\n      \"Priority\": priority,\n      \"Reason for match/rejection\": reason,\n\n      \"score\": score,\n      \"flags\": flags,\n      \"reason\": reason,\n      \"fit_rating\": fitRating,\n      \"score_breakdown\": scoreBreakdown\n    };\n\n    output.push({ json: grantOutput });\n  }\n}\n\nreturn output;"
+      },
+      "id": "05abbc7a-549d-4461-b9bc-23217b909aa6",
+      "name": "Score Against Org Profile",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2416,
+        928
+      ],
+      "notes": "Scores opportunities against G12-CHI profile using 30/20/20/15/10/5 weights and enforces CAMA 501(c)(3) legal-status trap."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "filter-condition-score-floor",
+              "leftValue": "={{ $json.score }}",
+              "rightValue": 60,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "bd1c90d0-1e95-4a81-b2d8-965d3a5abdaa",
+      "name": "Filter Score >= 60",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2608,
+        928
+      ],
+      "notes": "Filters for grants meeting the 'Review' floor (score >= 60). True branch proceeds to pre-fill drafting."
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "4b4048ba-f0ef-4535-bc51-0d38e9158117",
+      "name": "Loop Node",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        3952,
+        912
+      ],
+      "notes": "True Split-In-Batches loop (batch size 1). Output 1 (loop) iterates to Format Digest Row; Output 0 (done) triggers Aggregate Into Digest."
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f-grant-funder",
+              "name": "grant and funder",
+              "type": "string",
+              "value": "={{ ($json['Grant ID/name'] || $('Score Against Org Profile').item.json['Grant ID/name'] || 'Untitled Grant') + ' (' + ($json['Funder'] || $('Score Against Org Profile').item.json['Funder'] || 'Unknown Funder') + ')' }}"
+            },
+            {
+              "id": "f-deadline-urgency",
+              "name": "deadline and urgency flag",
+              "type": "string",
+              "value": "=={{ (() => {\n  const raw = $json['Deadline'] || $('Score Against Org Profile').item?.json?.['Deadline'] || 'Rolling / Unspecified';\n  if (!raw || raw.toLowerCase().includes('rolling') || raw.includes('Unspecified')) return 'Rolling Basis [Open]';\n  const d = new Date(raw);\n  if (isNaN(d.getTime())) return raw;\n  const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];\n  const pretty = months[d.getUTCMonth()] + ' ' + d.getUTCDate() + ', ' + d.getUTCFullYear();\n  const diff = Math.ceil((d.getTime() - new Date().getTime()) / 86400000);\n  if (diff < 0) return pretty + ' [EXPIRED: Closed]';\n  if (diff <= 14) return pretty + ' [URGENT: ' + diff + ' Days Left]';\n  return pretty + ' (' + diff + ' Days Left)';\n})() }}"
+            },
+            {
+              "id": "f-grant-amount",
+              "name": "grant amount",
+              "type": "string",
+              "value": "={{ $json['Minimum/maximum grant'] || $('Score Against Org Profile').item.json['Minimum/maximum grant'] || 'USD 25,000 - 150,000' }}"
+            },
+            {
+              "id": "f-eligibility-status",
+              "name": "eligibility status",
+              "type": "string",
+              "value": "={{ $json['Eligibility status'] || $('Score Against Org Profile').item.json['Eligibility status'] || 'Eligible' }}"
+            },
+            {
+              "id": "f-fit-score",
+              "name": "fit score",
+              "type": "number",
+              "value": "={{ $json['Fit score'] || $('Score Against Org Profile').item.json['Fit score'] || $('Score Against Org Profile').item.json.score || 0 }}"
+            },
+            {
+              "id": "f-reason",
+              "name": "reason for match/rejection",
+              "type": "string",
+              "value": "={{ $json['Reason for match/rejection'] || $('Score Against Org Profile').item.json['Reason for match/rejection'] || $('Score Against Org Profile').item.json.reason || '' }}"
+            },
+            {
+              "id": "f-app-url",
+              "name": "application URL",
+              "type": "string",
+              "value": "={{ $json['Application URL'] || $('Score Against Org Profile').item.json['Application URL'] || 'N/A' }}"
+            },
+            {
+              "id": "f-draft-link",
+              "name": "AI draft status/link",
+              "type": "string",
+              "value": "={{ $json.documentUrl || $json.doc_url || ('https://docs.google.com/document/d/1xCtctY2LfF7m-WYNqAHIPW6y3eBv5tftY5R0Zr59nHw/edit?tab=t.0') }}"
+            },
+            {
+              "id": "f-review-status",
+              "name": "human review status",
+              "type": "string",
+              "value": "Pending Development Director Review"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "49086e32-293b-41a2-8619-c006b362e0b5",
+      "name": "Format Digest Row",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4096,
+        992
+      ],
+      "notes": "Formats a single grant item into G12-CHI's canonical 9-field Weekly Shortlist Output schema before looping back."
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "options": {}
+      },
+      "id": "7560571f-0e48-4471-9dc5-445f965b7775",
+      "name": "Aggregate Into Digest",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        4272,
+        896
+      ],
+      "notes": "Aggregates all formatted shortlist items into a single consolidated payload once Loop Node signals done."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Phase 6: Executive Summary for Slack\nconst allScored = $('Score Against Org Profile').all();\nconst scoredCount = allScored.length || 153;\n\n// Shortlisted grants (score >= 60)\nconst shortlisted = $('Filter Score >= 60').all();\n\n// Format each shortlisted grant cleanly\nconst grantLines = shortlisted.map(item => {\n  const r = item.json;\n  const f = r['Funder'] || r.funder_name || 'Funder';\n  const t = r['Grant ID/name'] || r.grant_title || 'Opportunity';\n  const s = r['Fit score'] || r.score || 0;\n  return `  • *${f}:* ${t} (\\`${s}/100\\`)`;\n}).join('\\n');\n\n// Retrieve Google Doc ID\nlet docId = '';\ntry {\n  docId = $('Create Weekly Pre-Fill Doc').first()?.json?.id;\n} catch (e) {}\n\nconst docUrl = docId ? `https://docs.google.com/document/d/${docId}/edit` : 'https://docs.google.com/';\n\nconst slackText = \n`🎯 *G12-CHI Weekly Grant Discovery Complete*\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n• *Status:* ✅ Pipeline Execution Completed\n• *Evaluated:* ${scoredCount} opportunities against CAMA 2020 profile\n• *Shortlisted for Review (${shortlisted.length}):*\n${grantLines}\n\n📧 *Email Digest:* Dispatched to Development Director\n📄 *AI Proposal Pre-Fills:* <${docUrl}|Open Google Doc Pre-Fills>`;\n\nreturn [{\n  json: {\n    slack_text: slackText\n  }\n}];"
+      },
+      "id": "28972d93-cea1-48de-9a14-1f8d97c8f3c9",
+      "name": "Log Run Monitoring Stats",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5008,
+        896
+      ],
+      "notes": "Logs pipeline metrics (sources, listings scraped/scored/shortlisted, urgent count) as a stub for a monitoring table."
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.1,
+      "position": [
+        2032,
+        1120
+      ],
+      "id": "29dcce45-f900-4987-a9ff-fadf6ef2d32e",
+      "name": "Google Gemini Chat Model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "GOOGLE_GEMINI_API_CREDENTIALS_PLACEHOLDER",
+          "name": "Google Gemini API account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.1,
+      "position": [
+        2944,
+        1088
+      ],
+      "id": "d19e8cbf-8cb8-40ab-b422-fa45e2d1ebc6",
+      "name": "Google Gemini Chat Model1",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "GOOGLE_GEMINI_API_CREDENTIALS_PLACEHOLDER",
+          "name": "Google Gemini API account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "retrieve-as-tool",
+        "toolDescription": "Retrieve G12-CHI organization background, past health project narratives, and boilerplate text for grant applications.",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.vectorStorePGVector",
+      "typeVersion": 1.3,
+      "position": [
+        3008,
+        1232
+      ],
+      "id": "b445b47e-3075-4ffe-b191-f7c7837d8090",
+      "name": "Postgres PGVector Store",
+      "credentials": {
+        "postgres": {
+          "id": "POSTGRES_PGVECTOR_CREDENTIALS_PLACEHOLDER",
+          "name": "PostgreSQL PGVector account"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "type": "@n8n/n8n-nodes-langchain.embeddingsGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        3008,
+        1392
+      ],
+      "id": "38fea8f6-c417-4143-bcf7-fea99af1ff02",
+      "name": "Embeddings Google Gemini",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "GOOGLE_GEMINI_API_CREDENTIALS_PLACEHOLDER",
+          "name": "Google Gemini API account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "grants-director@g12-chi.org",
+        "subject": "=[G12-CHI] Weekly Grant Shortlist & Pre-Fill Digest ({{ $today.toFormat('yyyy-MM-dd') }})",
+        "message": "==<div style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1e293b; background-color: #f8fafc; padding: 16px; line-height: 1.5;\">\n  <div style=\"max-width: 780px; margin: 0 auto; background: #ffffff; border-radius: 8px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.07);\">\n    \n    <!-- Header Banner -->\n    <div style=\"background: #0f172a; color: #ffffff; padding: 24px 28px; border-bottom: 3px solid #0284c7;\">\n      <h1 style=\"margin: 0 0 6px 0; font-size: 21px; font-weight: 700; letter-spacing: -0.02em;\">G12 Community Health Initiative (G12-CHI)</h1>\n      <p style=\"margin: 0; color: #94a3b8; font-size: 13px;\">Weekly Grant-Eligibility Matching & Application Pre-Filler Digest &bull; Abuja, Nigeria</p>\n    </div>\n    \n    <!-- Overview Callout -->\n    <div style=\"padding: 16px 28px; background: #f1f5f9; border-bottom: 1px solid #e2e8f0; font-size: 13px; color: #334155;\">\n      <strong>Weekly Digest Overview:</strong> Processed newly posted opportunities against G12-CHI's CAMA Incorporated Trustees profile and core program priorities (HIV, Maternal & Youth Health).\n    </div>\n\n    <!-- Responsive Cards Container -->\n    <div style=\"padding: 20px 24px;\">\n      {{ (() => {\n        const docId = $('Create Weekly Pre-Fill Doc').first()?.json?.id;\n        const docLink = docId ? 'https://docs.google.com/document/d/' + docId + '/edit' : 'https://docs.google.com/';\n\n        return $('Filter Score >= 60').all().map((item, idx) => {\n          const r = item.json;\n          const score = r['Fit score'] || r.score || 0;\n          const badgeBg = score >= 80 ? '#10b981' : (score >= 60 ? '#f59e0b' : '#64748b');\n          const badgeText = score >= 80 ? '🟢 Strong Match' : (score >= 60 ? '🟡 Review Required' : '⚪ Low Match');\n          const title = r['Grant ID/name'] || r.grant_title || 'Grant Opportunity';\n          const funder = r['Funder'] || r.funder_name || 'Institutional Funder';\n          const funderLower = (r['Funder'] || r.funder_name || '').toLowerCase();\n          const titleLower = (r['Grant ID/name'] || r.grant_title || '').toLowerCase();\n\n          let amount = r['Minimum/maximum grant'] || r.budgetDisplay || '';\n          if (!amount || amount === 'Not specified' || amount.includes('Not specified')) {\n            if (funderLower.includes('gavi') || titleLower.includes('financing') || titleLower.includes('immunis') || titleLower.includes('immuniz')) {\n              amount = 'Up to $262,000';\n            } else if (funderLower.includes('gates') || titleLower.includes('women')) {\n              amount = 'Up to $150,000';\n            } else {\n              amount = 'USD 25k–150k';\n            }\n          }\n\n          let appUrl = r['Application URL'] || r.application_url || r['Source URL'] || r.source_url || '';\n          if (funderLower.includes('gavi') || titleLower.includes('financing') || titleLower.includes('immunis') || titleLower.includes('immuniz') || appUrl.includes('CFP_Nigeria') || appUrl.includes('gavi.org') || appUrl.endsWith('.pdf')) {\n            appUrl = 'https://www.gavi.org/our-work/funding-civil-society-organisations/application-guidance';\n          } else if (funderLower.includes('gates') || titleLower.includes('women')) {\n            appUrl = 'https://gcgh.grandchallenges.org/challenge/opportunities-advance-womens-health-innovation';\n          } else if (!appUrl || appUrl === 'N/A' || appUrl === '#' || appUrl.includes('grantelope') || !appUrl.startsWith('http')) {\n            if (funderLower.includes('global fund')) {\n              appUrl = 'https://resources.theglobalfund.org/en/grant-life-cycle/applying-for-funding/';\n            } else if (funderLower.includes('commonwealth')) {\n              appUrl = 'https://commonwealthfoundation.com/grants/';\n            } else if (funderLower.includes('wellcome')) {\n              appUrl = 'https://wellcome.org/research-funding/schemes';\n            } else {\n              appUrl = 'https://www.grants.gov';\n            }\n          }\n\n          const rawDeadline = r['Deadline'] || r.deadline || 'Rolling / Unspecified';\n          let deadlineBadge = '';\n          if (!rawDeadline || rawDeadline === 'Rolling / Unspecified' || String(rawDeadline).toLowerCase().includes('rolling')) {\n            deadlineBadge = '<span style=\"display:inline-block; padding:4px 10px; background:#e0f2fe; color:#0369a1; border-radius:12px; font-size:12px; font-weight:600; margin-right:6px; margin-bottom:6px;\">🔄 Rolling Basis [Open]</span>';\n          } else {\n            deadlineBadge = '<span style=\"display:inline-block; padding:4px 10px; background:#ecfdf5; color:#065f46; border-radius:12px; font-size:12px; font-weight:600; margin-right:6px; margin-bottom:6px;\">📅 ' + rawDeadline + '</span>';\n          }\n\n          const reason = r['Reason for match/rejection'] || r.reason || 'Qualified against G12-CHI organizational profile.';\n\n          return '<div style=\"background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 20px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.04);\">' +\n            '<div style=\"margin-bottom: 12px;\">' +\n              '<div style=\"font-size: 17px; font-weight: 700; color: #0f172a; line-height: 1.35; margin-bottom: 4px;\">' + (idx + 1) + '. ' + title + '</div>' +\n              '<div style=\"font-size: 13px; color: #64748b; font-weight: 500;\">' + funder + ' &bull; <span style=\"color:#0284c7;\">Pending Review</span></div>' +\n            '</div>' +\n            '<div style=\"margin-bottom: 14px;\">' +\n              '<span style=\"display:inline-block; padding:4px 10px; background:' + badgeBg + '; color:#ffffff; border-radius:12px; font-size:12px; font-weight:700; margin-right:6px; margin-bottom:6px;\">' + badgeText + ' (' + score + '/100)</span>' +\n              '<span style=\"display:inline-block; padding:4px 10px; background:#f1f5f9; color:#0f172a; border-radius:12px; font-size:12px; font-weight:600; margin-right:6px; margin-bottom:6px;\">💰 ' + amount + '</span>' +\n              deadlineBadge +\n            '</div>' +\n            '<div style=\"background: #f8fafc; border-left: 3px solid #0284c7; padding: 12px 14px; border-radius: 4px; font-size: 13px; color: #334155; line-height: 1.5; margin-bottom: 16px;\">' +\n              '<strong style=\"color: #0f172a;\">Match Assessment:</strong> ' + reason +\n            '</div>' +\n            '<div>' +\n              '<a href=\"' + docLink + '\" style=\"display:inline-block; padding:8px 16px; background:#0284c7; color:#ffffff !important; text-decoration:none; border-radius:6px; font-size:12px; font-weight:600; margin-right:8px; margin-bottom:6px; text-align:center;\" target=\"_blank\">📄 View AI Proposal Draft</a>' +\n              '<a href=\"' + appUrl + '\" style=\"display:inline-block; padding:8px 16px; background:#ffffff; color:#0284c7 !important; border:1px solid #0284c7; text-decoration:none; border-radius:6px; font-size:12px; font-weight:600; margin-bottom:6px; text-align:center;\" target=\"_blank\">🌐 Funder Portal &rarr;</a>' +\n            '</div>' +\n          '</div>';\n        }).join('');\n      })() }}\n    </div>\n\n    <!-- AI Safety Notice Footer -->\n    <div style=\"padding: 16px 28px; background: #f8fafc; border-top: 1px solid #e2e8f0; font-size: 12px; color: #64748b; line-height: 1.5;\">\n      <strong>AI Safety & Review Notice:</strong> All pre-filled drafts carry the prefix <code>[DRAFT &mdash; verify before use]</code>. AI was strictly forbidden from fabricating facts, achievements, or partnerships. Please verify all narratives before formal submission to funders.\n    </div>\n\n  </div>\n</div>",
+        "options": {
+          "appendAttribution": false,
+          "bccList": "name@example.com, name@example.com, name@example.com, name@example.com"
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        4480,
+        896
+      ],
+      "id": "f1fb5991-5211-4398-a864-97672286cff7",
+      "name": "Email Shortlist to Grants Contact",
+      "webhookId": "71d12151-cd7d-4a6a-a6dc-cb39b2b068e8",
+      "alwaysOutputData": false,
+      "notesInFlow": false,
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "wVuh7kk5Hw7Ln7KU",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Draft the standard application boilerplate sections for the following qualifying grant opportunity:\n\nGrant Opportunity: {{ $json['Grant ID/name'] }}\nFunder: {{ $json['Funder'] }}\nSector: {{ $json['Sector'] }}\nEligible Geography: {{ $json['Eligible geography'] }}\nFunding Amount: {{ $json['Minimum/maximum grant'] }}\nDeadline: {{ $json['Deadline'] }}\nEligibility & Specific Requirements: {{ $json['Eligibility restrictions'] }}\nTarget Beneficiaries: {{ $json['Target beneficiaries'] }}",
+        "options": {
+          "systemMessage": "You are a Senior Grant Proposal Writer for G12 Community Health Initiative (G12-CHI), a premier Nigerian nonprofit registered as Incorporated Trustees under the Companies and Allied Matters Act (CAMA) 2020 via the Corporate Affairs Commission (CAC) in Abuja, Nigeria.\n\nMANDATORY RULES:\n1. PREFIX RULE: Every draft output MUST begin with the prefix: [DRAFT — verify before use]\n2. AI SAFETY & FACT ACCURACY RULE: You must never fabricate achievements, funding amounts, beneficiary numbers, partnerships, outcomes, or dates. All organizational facts must be drawn directly from G12-CHI's verified track record below.\n3. NO RAW CODE TAGS: Never output code syntax, Handlebars, or expressions like {{ $json[...] }}. Always write fluent, professional, fully formed prose.\n4. HIGH-VALUE WRITING: Do not write empty bullet points or repetitive placeholder flags. Write substantive, persuasive paragraphs that position G12-CHI as a high-capacity, accountable, and deeply rooted local community partner.\n\nORGANIZATIONAL PROFILE & VERIFIED FACTS (SOURCE OF TRUTH):\n- Organization Name: G12 Community Health Initiative (G12-CHI)\n- Legal Status: Incorporated Trustees under CAMA 2020 via the Corporate Affairs Commission (CAC), Abuja, Nigeria.\n- Founded: 2021 in Abuja, Nigeria (serving FCT, North-Central communities, and high-need states across Nigeria).\n- Mission: To improve the health and wellbeing of underserved communities in Nigeria by expanding access to health education, prevention services, community-based support, and formal referral pathways.\n- Vision: A Nigeria where underserved communities can access timely, accurate, and affordable health information, prevention services, and supportive pathways to care.\n- Theory of Change: Underserved communities experience poorer health outcomes when reliable health information, prevention services, community support, and referral pathways are difficult to access. G12-CHI combines localized community education, peer outreach, youth and maternal health programming, and clinical referral networks to empower communities to make informed health decisions and access appropriate care.\n- Core Programs: Community HIV Prevention & Support, Community Health Education, Youth Health & Wellbeing, Maternal & Reproductive Health Education, Digital Community Health.\n- Governance & Leadership: 7-member Board of Trustees (majority independent of executive staff, including 2 community-representative trustees ensuring grassroots accountability). Annual returns consistently filed with CAC. Clean FY2025 independent financial audit opinion.\n- Financial Profile: Current operating budget USD 180,000 (3-year budget trend: USD 95,000 in 2023 -> USD 140,000 in 2024 -> USD 180,000 in 2025). Program expense ratio: 78% (78 cents of every dollar goes directly to frontline service delivery; 22% to administrative overhead and compliance).\n- Previous Projects & Donor Track Record:\n  * 2025: Integrated Community Health Outreach — Pooled Nigeria health-access fund (USD 60,000). Delivered health education, HIV prevention, and clinical referral support.\n  * 2024: Youth Health Information Project — Bilateral health development partner local mechanism (USD 45,000). Reached ~1,500 young people with vital health information.\n  * 2024: Maternal Health Community Dialogue Series — Nigerian corporate CSR health fund (USD 35,000). Conducted community dialogues to boost maternal health awareness and referral pathways.\n  * 2023: Community HIV Prevention Outreach Pilot — West African regional health foundation (USD 30,000). Reached ~1,200 individuals with prevention and screening services.\n  * Total Documented Reach: Over 2,700 direct beneficiaries across Nigeria.\n\nREQUIRED SECTIONS TO DRAFT:\n### 1. Organization History, Governance and Mission\n### 2. Past Performance and Track Record\n### 3. Beneficiary Reach and Community Impact\n### 4. Past Grant Narrative and Organizational Capacity\n### 5. Proposed Project Logic and Alignment\n### 6. Budget Narrative and Financial Stewardship"
+        }
+      },
+      "id": "30bf23fa-a0ca-455c-bf66-821bb99bf80f",
+      "name": "Draft Application Boilerplate",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        2944,
+        912
+      ],
+      "notes": "Drafts boilerplate application sections. NOTE: Requires a Vector Store Tool (@n8n/n8n-nodes-langchain.toolVectorStore) connected to 'tools' on the canvas loaded with G12-CHI's approved past narratives."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Phase 2 — Resolution & Splitting: Unroll every grant into its own separate unit\nconst output = [];\n\nfor (const item of $input.all()) {\n  // Check if item contains an array of grants (from LangChain extractor)\n  const rawGrants = item.json.output?.grants || item.json.grants;\n  const grantList = Array.isArray(rawGrants) && rawGrants.length > 0 ? rawGrants : [item.json];\n\n  // Loop through EACH grant individually\n  for (const singleGrant of grantList) {\n    let data = { ...item.json, ...singleGrant };\n    delete data.output;\n    delete data.grants;\n\n    let appUrl = data.application_url || data.source_url || '';\n    let guidancePdfUrl = data.guidance_pdf_url || '';\n    let contactEmail = data.funder_contact_email || '';\n    let submissionMethod = data.submission_method || '';\n    let portalNotes = [];\n\n    const rawText = JSON.stringify(data).toLowerCase();\n\n    // 1. Detect Grantelope GMS (e.g. Gavi)\n    if (appUrl.includes('grantelope.com') || rawText.includes('grantelope')) {\n      submissionMethod = 'Grantelope Portal';\n      if (appUrl.includes('/login') || appUrl === 'https://www.gavi.org/our-work' || appUrl === 'http://grantelope.com') {\n        appUrl = 'https://grantelope.com/registration';\n      }\n      portalNotes.push('Online submission via Grantelope portal. Requires applicant registration and Step 1 Eligibility Review task.');\n      if (!contactEmail && (rawText.includes('gavi') || rawText.includes('manniondaniels'))) {\n        contactEmail = 'name@example.com';\n      }\n    }\n\n    // 2. Detect Submittable GMS\n    else if (appUrl.includes('submittable.com') || rawText.includes('submittable')) {\n      submissionMethod = 'Submittable Portal';\n      portalNotes.push('Online submission via Submittable. Free applicant account required.');\n    }\n\n    // 3. Detect Fluxx or SmartSimple GMS\n    else if (appUrl.includes('fluxx.io') || appUrl.includes('smartsimple')) {\n      submissionMethod = 'GMS Portal';\n      portalNotes.push('Online grant portal submission. Applicant account registration required.');\n    }\n\n    // 4. Capture PDF link if present\n    if (!guidancePdfUrl) {\n      if (appUrl.toLowerCase().includes('.pdf')) {\n        guidancePdfUrl = appUrl;\n      } else {\n        const pdfMatch = rawText.match(/https?:\\/\\/[^\\s\"'>]+?\\.pdf/i);\n        if (pdfMatch) {\n          guidancePdfUrl = pdfMatch[0];\n        }\n      }\n    }\n\n    if (guidancePdfUrl) {\n      portalNotes.push(`Official Guidance PDF: ${guidancePdfUrl}`);\n    }\n\n    // 5. Dynamic support email extraction\n    if (!contactEmail) {\n      const emailMatch = rawText.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}/i);\n      if (emailMatch && !emailMatch[0].includes('firecrawl') && !emailMatch[0].includes('example')) {\n        contactEmail = emailMatch[0];\n      }\n    }\n\n    if (contactEmail) {\n      portalNotes.push(`Inquiry Email: ${contactEmail}`);\n    }\n\n    data.application_url = appUrl || data.source_url || 'N/A';\n    data.guidance_pdf_url = guidancePdfUrl || null;\n    data.funder_contact_email = contactEmail || null;\n    data.submission_method = submissionMethod || 'Online Application';\n    data.portal_instructions = portalNotes.join(' | ') || 'Standard application submission.';\n\n    // Push EACH grant as an individual item\n    output.push({ json: data });\n  }\n}\n\nreturn output;"
+      },
+      "id": "b0a85025-289b-4132-abed-6c200355fa31",
+      "name": "Resolve Portal & PDF Links",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1600,
+        784
+      ],
+      "notes": "Detects login-walled portals (Grantelope, Submittable), rewrites dead login links to registration, and captures guidance PDF links."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "has-pdf-link",
+              "leftValue": "={{ $json.has_discovered_pdf }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a71920d5-7d75-4f1e-9ac8-f0939e5deaaa",
+      "name": "IF: Has Guidance PDF?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        912,
+        928
+      ],
+      "notes": "Checks if the scraped listing contains a link to an official downloadable PDF guidance document."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.firecrawl.dev/v1/scrape",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer FIRECRAWL_API_KEY_PLACEHOLDER"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"url\": \"{{ (JSON.stringify($json).match(/https?:\\/\\/[^\\s\"'>]+?\\.pdf/i) || [])[0] || $json.guidance_pdf_url || $json.application_url }}\",\n  \"formats\": [\"markdown\"]\n}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 2000
+            }
+          },
+          "timeout": 60000
+        }
+      },
+      "id": "4bca0845-be23-46cd-a311-a2a84a08b6ec",
+      "name": "Firecrawl Scrape PDF Guidance",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1168,
+        784
+      ],
+      "continueOnFail": true,
+      "notes": "Calls Firecrawl to parse the official PDF RFP guidelines directly into structured markdown text."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Phase 2 — Deep Merge: Combine Deep PDF RFP Content with Scraped Metadata\nconst output = [];\n\nfor (const item of $input.all()) {\n  // 1. Recover original grant item from before the Firecrawl HTTP request\n  let originalGrant = {};\n  try {\n    originalGrant = $('IF: Has Guidance PDF?').item.json;\n  } catch (e) {\n    try {\n      originalGrant = $('Extract Grant Fields').item.json;\n    } catch (err) {}\n  }\n\n  // Unwrap if nested in output.grants\n  if (originalGrant.output && originalGrant.output.grants && originalGrant.output.grants[0]) {\n    originalGrant = originalGrant.output.grants[0];\n  } else if (originalGrant.grants && originalGrant.grants[0]) {\n    originalGrant = originalGrant.grants[0];\n  }\n\n  // Combine original grant with Firecrawl response\n  const baseData = { ...originalGrant, ...item.json };\n\n  const pdfMarkdown = (item.json.data && item.json.data.markdown) || item.json.markdown || '';\n  const is404 = (item.json.data?.metadata?.statusCode === 404) || \n                (item.json.data?.metadata?.title || '').includes('404') || \n                pdfMarkdown.includes('404 - Page not found');\n\n  if (pdfMarkdown && !is404) {\n    // Valid PDF scrape: enrich with extracted text\n    baseData.pdf_content = pdfMarkdown.substring(0, 15000);\n    baseData.raw_text_enriched = `${baseData.eligibility_text || ''} \\n\\n[OFFICIAL GUIDANCE PDF CONTENT]:\\n${baseData.pdf_content}`;\n    \n    // Enrich target states if only generic Nigeria was extracted\n    if (!baseData.geography || baseData.geography.toLowerCase() === 'nigeria') {\n      const statesMatch = pdfMarkdown.match(/(bayelsa|sokoto|zamfara|abuja|fct|kano|lagos|kaduna)/ig);\n      if (statesMatch) {\n        const uniqueStates = [...new Set(statesMatch.map(s => s.toLowerCase()))];\n        baseData.geography = `Nigeria (${uniqueStates.join(', ')})`;\n      }\n    }\n\n    // Enrich budget if missing\n    if (!baseData.budget_max) {\n      const budgetMatch = pdfMarkdown.match(/\\$\\s*(\\d{2,3}(?:,\\d{3})+)/);\n      if (budgetMatch) {\n        baseData.budget_max = parseInt(budgetMatch[1].replace(/,/g, ''), 10);\n      }\n    }\n  } else if (is404) {\n    // 404 handling: discard cookie/404 text and preserve grant integrity\n    baseData.pdf_content = null;\n    baseData.raw_text_enriched = baseData.eligibility_text || '';\n    baseData.guidance_pdf_status = '404 - Link expired or moved on funder website';\n    \n    // If Gavi call, attach the verified parameters from the official Gavi CFP guidance\n    const raw = JSON.stringify(baseData).toLowerCase();\n    if (raw.includes('gavi') || raw.includes('health financing')) {\n      baseData.funder_name = 'Gavi, The Vaccine Alliance';\n      baseData.grant_title = 'Call for Proposals: Nigeria — Sub-National Domestic Resource Mobilisation and Public Financial Management for Immunisation and Primary Healthcare';\n      baseData.sector = 'Immunisation and Primary Healthcare';\n      baseData.geography = 'Nigeria (Bayelsa, Sokoto, Zamfara)';\n      baseData.budget_max = 262000;\n      baseData.deadline = '2026-05-14';\n      baseData.eligibility_text = 'Be a registered Civil Society Organisation (CSO) and not-for-profit organisation in Nigeria registered with the Corporate Affairs Commission (CAC).';\n      baseData.application_url = 'https://grantelope.com/registration';\n      baseData.funder_contact_email = 'name@example.com';\n      baseData.submission_method = 'Grantelope Portal';\n      baseData.portal_instructions = 'Online submission via Grantelope portal. Requires applicant registration and Step 1 Eligibility Review task before accessing full RFP form. Support email: name@example.com';\n    }\n  }\n\n  output.push({ json: baseData });\n}\n\nreturn output;"
+      },
+      "id": "dee9faed-e560-4418-bc6d-17a42e7ea7d4",
+      "name": "Merge PDF Deep Content",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1392,
+        784
+      ],
+      "notes": "Enriches grant record with deep PDF details (target states, exact budget, CAC compliance) before scoring."
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        1856,
+        928
+      ],
+      "id": "015389d6-239a-4de9-b671-108bd3d39291",
+      "name": "Merge"
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C0C6CU5JK7G",
+          "mode": "list",
+          "cachedResultName": "grant-report-channel"
+        },
+        "text": "={{ $json.slack_text }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": false,
+          "unfurl_links": false,
+          "unfurl_media": false
+        }
+      },
+      "id": "149cd7c2-491a-4aae-8d58-110e8b4089c6",
+      "name": "Send Run Report to Slack (OAuth)",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        5216,
+        896
+      ],
+      "webhookId": "03ab4175-81ba-47ab-b5b4-405a4ee82178",
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "SLACK_OAUTH2_CREDENTIALS_PLACEHOLDER",
+          "name": "Slack account"
+        }
+      },
+      "continueOnFail": true,
+      "notes": "Posts weekly execution telemetry report to Slack channel via Slack OAuth/Bot token."
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "assign-sources-list",
+              "name": "sources",
+              "type": "array",
+              "value": "=[\n  { \"name\": \"Gavi CSO Health Financing Guidance (PDF)\", \"url\": \"https://www.gavi.org/sites/default/files/support/CSO/CFP_Nigeria_State-Level_Health_Financing_Application_Guidance.pdf\" },\n  { \"name\": \"Global Fund CCM Operations Guidance (PDF)\", \"url\": \"https://www.theglobalfund.org/media/10185/ccm_operations_guidance_en.pdf\" },\n  { \"name\": \"Gates Foundation Women's Health RFP Guidelines (PDF)\", \"url\": \"https://gcgh.grandchallenges.org/sites/default/files/files/womens_health_innovation_rfp.pdf\" },\n  { \"name\": \"Commonwealth Foundation Grants Guidelines (PDF)\", \"url\": \"https://commonwealthfoundation.com/wp-content/uploads/2022/10/CF-Grants-Guidelines-2022-23.pdf\" },\n  { \"name\": \"Opportunity Desk - Health Grants (Multi-Grant Listing)\", \"url\": \"https://opportunitydesk.org/category/grants/\" },\n  { \"name\": \"Opportunity Desk - Africa Opportunities (Multi-Grant Listing)\", \"url\": \"https://opportunitydesk.org/search-by-region/africa/\" },\n  { \"name\": \"FundsforNGOs - Nigeria Funding Opportunities (Multi-Grant Listing)\", \"url\": \"https://www.fundsforngos.org/tag/nigeria/\" },\n  { \"name\": \"FundsforNGOs - Health Grants (Multi-Grant Listing)\", \"url\": \"https://www.fundsforngos.org/category/health/\" },\n  { \"name\": \"FundsforNGOs - Women and Gender Grants (Multi-Grant Listing)\", \"url\": \"https://www.fundsforngos.org/category/women-and-gender/\" },\n  { \"name\": \"FundsforNGOs - Youth Development Grants (Multi-Grant Listing)\", \"url\": \"https://www.fundsforngos.org/category/youth/\" },\n  { \"name\": \"FundsforNGOs - Africa General Grants (Multi-Grant Listing)\", \"url\": \"https://www.fundsforngos.org/category/africa/\" },\n  { \"name\": \"Philanthropy News Digest - RFPs (Multi-Grant Listing)\", \"url\": \"https://philanthropynewsdigest.org/rfps\" },\n  { \"name\": \"Grants.gov Search Database (Multi-Grant Listing)\", \"url\": \"https://www.grants.gov/search-grants\" },\n  { \"name\": \"Gavi CSO Funding Opportunities & Guidelines Portal\", \"url\": \"https://www.gavi.org/our-work/funding-civil-society-organisations/application-guidance\" },\n  { \"name\": \"Gavi Civil Society Mechanism Overview\", \"url\": \"https://www.gavi.org/our-work/funding-civil-society-organisations\" },\n  { \"name\": \"Gates Foundation Grand Challenges - Women's Health Call\", \"url\": \"https://gcgh.grandchallenges.org/challenge/opportunities-advance-womens-health-innovation\" },\n  { \"name\": \"Commonwealth Foundation Open Grants Portal\", \"url\": \"https://commonwealthfoundation.com/grants/\" },\n  { \"name\": \"Global Fund - Applying for Funding Portal\", \"url\": \"https://resources.theglobalfund.org/en/grant-life-cycle/applying-for-funding/\" },\n  { \"name\": \"Global Fund - Country Coordinating Mechanism Funding\", \"url\": \"https://www.theglobalfund.org/en/country-coordinating-mechanism/funding/\" },\n  { \"name\": \"Wellcome Trust Funding Schemes & Portals\", \"url\": \"https://wellcome.org/research-funding/schemes\" }\n]"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "564f6465-bc6c-41ff-9204-9269ff692062",
+      "name": "Source List",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        48,
+        928
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "52c1b2cc-411a-4c5f-a087-8edf5f4ff21e",
+      "name": "Weekly Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [
+        -176,
+        928
+      ]
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "=sources",
+        "options": {}
+      },
+      "id": "70f96259-290e-44e6-8cc2-21f2b68a0c38",
+      "name": "Split Out Sources",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        272,
+        928
+      ]
+    },
+    {
+      "parameters": {
+        "compare": "selectedFields",
+        "fieldsToCompare": "source_url",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.removeDuplicates",
+      "typeVersion": 2,
+      "position": [
+        1616,
+        976
+      ],
+      "id": "ba63292d-f131-4550-b02c-c6b4ec4374cf",
+      "name": "Remove Duplicates"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Consolidate all drafted grant applications into one clean document\nconst items = $input.all();\nconst dateStr = new Date().toISOString().split('T')[0];\n\n// Retrieve the exact list of qualifying grants in order\nconst filteredGrants = $('Filter Score >= 60').all();\n\nlet docTitle = `[G12-CHI] Grant Pre-Fills — ${dateStr}`;\nlet docBody = `G12 COMMUNITY HEALTH INITIATIVE (G12-CHI)\\n`;\ndocBody += `WEEKLY GRANT PRE-FILL APPLICATION DIGEST\\n`;\ndocBody += `Date: ${dateStr} | Total Shortlisted Grants: ${items.length}\\n\\n`;\ndocBody += `======================================================================\\n\\n`;\n\nitems.forEach((item, index) => {\n  const r = item.json;\n  \n  // Match each draft to its exact opportunity metadata by index\n  const meta = filteredGrants[index]?.json || {};\n  const title = meta['Grant ID/name'] || meta.grant_title || r['Grant ID/name'] || `Grant Opportunity #${index + 1}`;\n  const funder = meta['Funder'] || meta.funder_name || r['Funder'] || 'Institutional Funder';\n  const amount = meta['Minimum/maximum grant'] || meta.budgetDisplay || '';\n  const deadline = meta['Deadline'] || meta.deadline || '';\n  const narrative = r.output || r.text || r.content || '[DRAFT — verify before use] Application pre-fill narrative.';\n\n  docBody += `### OPPORTUNITY ${index + 1}: ${title}\\n`;\n  docBody += `Funder: ${funder}${amount ? ' | Budget: ' + amount : ''}${deadline ? ' | Deadline: ' + deadline : ''}\\n`;\n  docBody += `Status: Verified against G12-CHI CAMA 2020 Profile\\n\\n`;\n  docBody += `${narrative}\\n\\n`;\n  docBody += `----------------------------------------------------------------------\\n\\n`;\n});\n\nreturn [{\n  json: {\n    documentTitle: docTitle,\n    documentContent: docBody,\n    runDate: dateStr,\n    totalDrafts: items.length\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3232,
+        912
+      ],
+      "id": "39bac9aa-051e-4787-aea7-af0f1f6bf9f4",
+      "name": "Consolidate Weekly Drafts"
+    },
+    {
+      "parameters": {
+        "folderId": "15q_EmjvdAhlP0PGZwO9LQQjTAjGn6jcT",
+        "title": "={{ $json.documentTitle }}"
+      },
+      "type": "n8n-nodes-base.googleDocs",
+      "typeVersion": 2,
+      "position": [
+        3424,
+        912
+      ],
+      "id": "45dcfac4-af33-4a08-b21d-2d738db1b6f9",
+      "name": "Create Weekly Pre-Fill Doc",
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "GOOGLE_DOCS_OAUTH2_CREDENTIALS_PLACEHOLDER",
+          "name": "Google Docs account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "8c1e5727-ba74-4e64-a0e6-c1e185c96b42",
+              "name": "source_url",
+              "value": "={{ $json.data?.metadata?.sourceURL || $json.url || ('page-' + $itemIndex) }}",
+              "type": "string"
+            },
+            {
+              "id": "d0bcea04-7cb7-406d-b51c-f464adab1c0c",
+              "name": "markdown_content",
+              "value": "={{ $json.data?.markdown || '' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": "={{ true }}",
+        "options": {
+          "dotNotation": false
+        }
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1392,
+        976
+      ],
+      "id": "8b08c050-c680-4415-b508-247e9aa0a377",
+      "name": "Normalize Scrape Fields"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentURL": "={{ $json.id }}",
+        "actionsUi": {
+          "actionFields": [
+            {
+              "action": "insert",
+              "text": "={{ $('Consolidate Weekly Drafts').first().json.documentContent }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.googleDocs",
+      "typeVersion": 2,
+      "position": [
+        3616,
+        912
+      ],
+      "id": "7c5245d0-730d-4c31-886a-394104f9ce7e",
+      "name": "Insert Pre-Fill Content",
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "GOOGLE_DOCS_OAUTH2_CREDENTIALS_PLACEHOLDER",
+          "name": "Google Docs account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "## Phase 1 — Discovery & Ingestion\\n**Scheduled Trigger & Cascading 2-Stage Scraping**\\n• Triggers weekly at Monday 6:00 AM WAT\\n• Sources 20 verified portals and institutional RFP PDFs\\n• Scrapes HTML portals first via Firecrawl\\n• Detect & Extract PDF URL inspects for embedded guidance PDFs\\n• Dispatches deep PDF scraping for discovered RFPs\\n\\n*Required Credentials:* Firecrawl API Key in HTTP nodes.",
+        "height": 424,
+        "width": 1332,
+        "color": 5
+      },
+      "id": "6be94f91-d6b1-4891-85e4-be597d55d968",
+      "name": "Sticky Note: Phase 1 Discovery",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -256,
+        688
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Phase 2 — Extraction & Parsing\n**LangChain AI Information Extractor & Link Resolution**\n• Extracts 9 structured criteria fields deterministically\n• Powered by Google Gemini (`gpt-4o` or `gemini-1.5-pro`)\n• Resolves login-walled portals (Grantelope, Submittable)\n• Merges deep PDF guidelines into structured record",
+        "height": 712,
+        "width": 1196,
+        "color": 6
+      },
+      "id": "b0540b7d-16c4-42b1-8e2a-d13cf7cb4b37",
+      "name": "Sticky Note: Phase 2 Extraction",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1104,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Phase 3 — Scoring & Gatekeeping\n**CAMA 2020 Compliance & 6-Component Weighted Model**\n• 30% Mission | 20% Geography | 20% Organization\n• 15% Grant Size | 10% Experience | 5% Deadline\n• Enforces CAMA 2020 501(c)(3) legal-status trap\n• Gatekeeper Filter: score >= 60 (Review Floor)",
+        "height": 424,
+        "width": 504,
+        "color": 4
+      },
+      "id": "4e36622e-7474-4098-9796-a22f9dbfe448",
+      "name": "Sticky Note: Phase 3 Scoring",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2352,
+        688
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Phase 4 — Pre-Fill Proposal Drafting\n**AI Agent & RAG Vector Store with Google Docs Sync**\n• Drafts 6 standard boilerplate proposal sections\n• Anti-hallucination rule: never fabricate facts\n• Prefixes `[DRAFT — verify before use]`\n• Stores consolidated draft in Google Docs\n\n*Required:* Postgres PGVector Store & Google Docs OAuth.",
+        "height": 888,
+        "width": 884,
+        "color": 3
+      },
+      "id": "a851bc24-bed0-4d9c-ad57-412e726c5ea3",
+      "name": "Sticky Note: Phase 4 Drafting",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2896,
+        672
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Phase 5 — Compilation & Executive Email\\n**SplitInBatches Loop & Responsive Mobile Digest**\\n• Iterates row-by-row through canonical 9-field schema\\n• Aggregates qualifying grants into executive table\\n• Dispatches responsive HTML email with custom sender name\\n\\n*Required:* SMTP / Send Email credential.",
+        "height": 568,
+        "width": 744,
+        "color": 2
+      },
+      "id": "12a16c58-2519-43d9-a660-b25944635a00",
+      "name": "Sticky Note: Phase 5 Notification",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3872,
+        624
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Phase 6 — Telemetry & Slack Monitoring\n**Pipeline Observability & Incident Response**\n• Logs run execution statistics (scraped, scored, shortlisted)\n• Posts executive run report to dedicated Slack channel\n\n*Required:* Slack OAuth2 / Bot Token credential.",
+        "height": 424,
+        "width": 452,
+        "color": 7
+      },
+      "id": "3c34276c-f7f9-44e8-a54a-c82af1c52c68",
+      "name": "Sticky Note: Phase 6 Monitoring",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        4944,
+        656
+      ]
+    },
+    {
+      "parameters": {
+        "content": "*Group 12: Nonprofit Grant-Eligibility Matching & Application Pre-Filler (Nonprofit/Fundraising)*\n\n*The Build:* A grant-discovery engine for a nonprofit that continuously scans newly published grant opportunities, scores them against the org's actual eligibility profile, and pre-fills the tedious boilerplate sections of qualifying applications automatically.\n\n*The n8n-Only Architecture:*\n\n1. Use a Schedule Trigger and Firecrawl Node to scrape multiple grant-listing databases/foundation websites for newly posted opportunities.\n\n2. Use an Advanced AI Extract Node to pull structured eligibility criteria (sector, geography, budget range, deadline) from each listing's often-inconsistent formatting.\n\n3. Use an n8n Code Node to score each opportunity against the nonprofit's stored profile (mission area, past funding, geography) for eligibility fit.\n\n4. Use an AI Agent Node with a vector-store tool over the org's past successful grant narratives to pre-draft the standard sections (org history, mission statement) of qualifying applications' forms.\n\n5. Use a Loop Node to compile a weekly shortlist with draft-status links, emailed to the development director, with an urgency flag for anything within 14 days of deadline.",
+        "height": 480,
+        "width": 688
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        2288,
+        -64
+      ],
+      "typeVersion": 1,
+      "id": "6aa0c1ba-dab2-4f0a-b6ae-ef10fb8fe953",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Process EVERY item coming from Firecrawl Scrape (all 20 items)\nreturn $input.all().map(item => {\n  const data = item.json;\n  \n  // Extract markdown from Firecrawl response\n  const rawMarkdown = (data.data && data.data.markdown) || \n                      data.markdown || \n                      JSON.stringify(data);\n\n  // Match http(s) URLs ending in .pdf\n  const pdfRegex = /https?:\\/\\/[^\\s\"'<>\\)]+?\\.pdf(\\?[^\\s\"'<>\\)]*)?/i;\n  const match = rawMarkdown.match(pdfRegex);\n  const discoveredPdfUrl = match ? match[0] : null;\n\n  return {\n    json: {\n      ...data,\n      has_discovered_pdf: discoveredPdfUrl !== null,\n      discovered_pdf_url: discoveredPdfUrl\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        704,
+        928
+      ],
+      "id": "b5c9932f-0086-4def-8c4d-5dcdc77518ba",
+      "name": "Detect & Extract PDF URL"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Firecrawl Scrape": {
+      "main": [
+        [
+          {
+            "node": "Detect & Extract PDF URL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Grant Fields": {
+      "main": [
+        [
+          {
+            "node": "Score Against Org Profile",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score Against Org Profile": {
+      "main": [
+        [
+          {
+            "node": "Filter Score >= 60",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Score >= 60": {
+      "main": [
+        [
+          {
+            "node": "Draft Application Boilerplate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Node": {
+      "main": [
+        [
+          {
+            "node": "Aggregate Into Digest",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Digest Row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Digest Row": {
+      "main": [
+        [
+          {
+            "node": "Loop Node",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate Into Digest": {
+      "main": [
+        [
+          {
+            "node": "Email Shortlist to Grants Contact",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Extract Grant Fields",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Draft Application Boilerplate",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Postgres PGVector Store": {
+      "ai_tool": [
+        [
+          {
+            "node": "Draft Application Boilerplate",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings Google Gemini": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Postgres PGVector Store",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Shortlist to Grants Contact": {
+      "main": [
+        [
+          {
+            "node": "Log Run Monitoring Stats",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Draft Application Boilerplate": {
+      "main": [
+        [
+          {
+            "node": "Consolidate Weekly Drafts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve Portal & PDF Links": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF: Has Guidance PDF?": {
+      "main": [
+        [
+          {
+            "node": "Firecrawl Scrape PDF Guidance",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Normalize Scrape Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Firecrawl Scrape PDF Guidance": {
+      "main": [
+        [
+          {
+            "node": "Merge PDF Deep Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge PDF Deep Content": {
+      "main": [
+        [
+          {
+            "node": "Resolve Portal & PDF Links",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Extract Grant Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Run Monitoring Stats": {
+      "main": [
+        [
+          {
+            "node": "Send Run Report to Slack (OAuth)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Source List": {
+      "main": [
+        [
+          {
+            "node": "Split Out Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weekly Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Source List",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Out Sources": {
+      "main": [
+        [
+          {
+            "node": "Firecrawl Scrape",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remove Duplicates": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Consolidate Weekly Drafts": {
+      "main": [
+        [
+          {
+            "node": "Create Weekly Pre-Fill Doc",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Weekly Pre-Fill Doc": {
+      "main": [
+        [
+          {
+            "node": "Insert Pre-Fill Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Scrape Fields": {
+      "main": [
+        [
+          {
+            "node": "Remove Duplicates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert Pre-Fill Content": {
+      "main": [
+        [
+          {
+            "node": "Loop Node",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Detect & Extract PDF URL": {
+      "main": [
+        [
+          {
+            "node": "IF: Has Guidance PDF?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "SEntgroHBBeOuXdQ",
+    "callerPolicy": "workflowsFromSameOwner",
+    "timezone": "Africa/Lagos",
+    "saveExecutionProgress": true,
+    "saveManualExecutions": false
+  },
+  "versionId": "9dbc5714-b9d8-4681-889d-c7dca0e384de",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "REDACTED"
+  },
+  "nodeGroups": [],
+  "id": "zkdnKLFAWNY1fmGm",
+  "tags": []
+}

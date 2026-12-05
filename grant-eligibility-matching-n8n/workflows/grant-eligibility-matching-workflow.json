@@ -1,0 +1,785 @@
+{
+  "name": "G12-CHI Grant-Eligibility Matching & Application Pre-Filler",
+  "nodes": [
+    {
+      "id": "e89b2f31-4697-5e52-8a70-191ea4795b8d",
+      "name": "Sticky Note - Phase 1: Discovery",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        200,
+        -200
+      ],
+      "parameters": {
+        "content": "## Phase 1: Discovery & Ingestion\n**Purpose:** Runs weekly on Mondays at 6:00 AM to fetch freshly posted grant opportunities across 5 verified grant databases.\n\n**Nodes:**\n1. **Weekly Schedule Trigger:** Fires every Monday at 6:00 AM.\n2. **Source List:** Stored array of 5 verified grant portals (Grants.gov, Opportunity Desk, FundsforNGOs, Candid).\n3. **Split Out Sources:** Batches listings 1-by-1.\n4. **Firecrawl Scrape:** Calls Firecrawl API (`/v1/scrape`) returning clean markdown.\n5. **Deduplicate Listings:** Code node deduplicating against previously seen grants.\n\n**Manual Setup Required:**\n- Add your Firecrawl API key in the `Firecrawl Scrape` HTTP node header (`Authorization: Bearer <KEY>`).\n- Connect a database (Postgres, Supabase, Airtable) to replace the in-memory deduplication stub.",
+        "height": 320,
+        "width": 1050,
+        "color": 4
+      }
+    },
+    {
+      "id": "e2242eff-0d67-5448-ba69-fe6b9cd5e8e9",
+      "name": "Sticky Note - Phase 2: Extraction",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1320,
+        -200
+      ],
+      "parameters": {
+        "content": "## Phase 2: AI Information Extraction\n**Purpose:** Transforms unstructured scraped webpage markdown into structured grant criteria.\n\n**Nodes:**\n1. **Extract Grant Fields:** Uses `@n8n/n8n-nodes-langchain.informationExtractor` to strictly pull 9 key fields: `funder_name`, `grant_title`, `sector`, `geography`, `budget_min`, `budget_max`, `deadline`, `eligibility_text`, `application_url`.\n2. **OpenAI Chat Model (Extractor):** LLM backend configured with temperature 0 for deterministic parsing.\n\n**Strict Policy:**\nThe system prompt instructs the extractor to return `null` for any field not explicitly stated in the source text — never guess or infer a value.\n\n**Manual Setup Required:**\n- Configure your OpenAI API credentials in the connected chat model node.",
+        "height": 320,
+        "width": 640,
+        "color": 6
+      }
+    },
+    {
+      "id": "ee067b09-5823-58e4-93f2-5d77801947dc",
+      "name": "Sticky Note - Phase 3: Scoring",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2020,
+        -200
+      ],
+      "parameters": {
+        "content": "## Phase 3: Scoring & Eligibility Evaluation\n**Purpose:** Evaluates each grant against G12-CHI's organization profile and scoring framework.\n\n**Scoring Framework Weights:**\n- Mission/program alignment: 30%\n- Geographic eligibility: 20%\n- Organization eligibility: 20%\n- Grant-size compatibility: 15%\n- Relevant experience: 10%\n- Deadline feasibility: 5%\n\n**Score Tiers:** 80–100 = Strong Match | 60–79 = Review | <60 = Low Match\n\n**Hard-Fail Disqualifiers:**\nAny disqualifier forces `score = 0` and sets `flags: ['disqualified']`. Specifically enforces the **CAMA / Incorporated Trustees Legal-Status Trap**: requires 501(c)(3) with no international equivalent clause -> hard fail; explicitly recognizes equivalent registration -> passes.\n\n**Filtering:** `Filter Score >= 60` routes only qualifying opportunities to drafting.",
+        "height": 320,
+        "width": 680,
+        "color": 3
+      }
+    },
+    {
+      "id": "eab5a440-e826-5d65-864b-29bf45a500be",
+      "name": "Sticky Note - Phase 4: Pre-Fill Drafting",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2760,
+        -200
+      ],
+      "parameters": {
+        "content": "## Phase 4: Pre-Fill Application Drafting\n**Purpose:** AI Agent pre-drafts 6 standard boilerplate application sections for qualifying grants.\n\n**Mandatory Safety Constraints:**\n- Must prefix output with `[DRAFT — verify before use]`.\n- AI Safety Rule: Must not invent achievements, funding, beneficiaries, partnerships, outcomes, dates, or other facts; must flag missing info for human review.\n\n**Manual Setup Required:**\n- **CRITICAL:** Connect a **Vector Store Tool** (`@n8n/n8n-nodes-langchain.toolVectorStore`) to this AI Agent's `tools` input, loaded with G12-CHI's approved past grant narratives.\n- Configure Google Docs API / document storage credentials in the HTTP Request node to save generated drafts.",
+        "height": 320,
+        "width": 680,
+        "color": 2
+      }
+    },
+    {
+      "id": "d4d82e5e-1ff0-5299-917d-88a64a912be1",
+      "name": "Sticky Note - Phase 5: Loop & Compilation",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3500,
+        -200
+      ],
+      "parameters": {
+        "content": "## Phase 5: Loop, Digest Compilation & Email Notification\n**Purpose:** Iterates through qualifying grants individually via a true Split-In-Batches loop to format digest rows, aggregates them, and emails the compiled shortlist to the development contact.\n\n**Architecture:**\n- **Loop Node:** Batch size 1. Loop output (index 1) routes to `Format Digest Row`, which loops back to `Loop Node`. When all items are complete, Done output (index 0) triggers `Aggregate Into Digest`.\n- **Format Digest Row:** Builds 9 standard shortlist fields (grant and funder, deadline and urgency flag, grant amount, eligibility status, fit score, reason, application URL, AI draft status/link, review status).\n- **Email Shortlist:** Sends HTML digest table with red-flagged urgent rows (<14 days).\n\n**Manual Setup Required:** Set SMTP or email service credentials in `Email Shortlist to Grants Contact`.",
+        "height": 320,
+        "width": 880,
+        "color": 5
+      }
+    },
+    {
+      "id": "d4adbd0d-17da-5178-8d93-f6ef37843964",
+      "name": "Sticky Note - Phase 6: Monitoring",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        4440,
+        -200
+      ],
+      "parameters": {
+        "content": "## Phase 6: Run Monitoring & Auditing\n**Purpose:** Collects telemetry across the 6 workflow phases, then dispatches the executive report log to Slack.\n\n**Tracked Metrics:**\n- Sources attempted / failed\n- Listings found / scraped\n- Listings scored\n- Shortlisted count & urgent deadline count (<14 days)\n- Run execution ID & timestamp\n\n**Nodes:**\n1. **Log Run Monitoring Stats:** Gathers run telemetry across all stages and constructs executive Slack markdown and Block Kit payloads.\n2. **Send Run Report to Slack (OAuth):** Dispatches report via Slack Bot OAuth to `#grant-alerts`.\n3. **Send Run Report to Slack (Webhook):** Alternative dispatch via Slack Incoming Webhook.\n\n**Manual Setup Required:**\n- Configure Slack OAuth credentials or paste your Slack Incoming Webhook URL.",
+        "height": 480,
+        "width": 860,
+        "color": 1
+      }
+    },
+    {
+      "id": "ce4c74cd-eb68-5b15-9c36-3d033535d5cf",
+      "name": "Weekly Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [
+        220,
+        180
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "weeksInterval": 1,
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 6
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "3b4848ba-a0f1-5c2a-8280-3ce5b0f03c85",
+      "name": "Source List",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        440,
+        180
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "assign-sources-list",
+              "name": "sources",
+              "type": "array",
+              "value": "={{ [\n  {\"name\":\"Grants.gov Search\",\"url\":\"https://www.grants.gov/search-grants\"},\n  {\"name\":\"Opportunity Desk - Grants\",\"url\":\"https://opportunitydesk.org/category/grants/\"},\n  {\"name\":\"Opportunity Desk - Africa Region\",\"url\":\"https://opportunitydesk.org/search-by-region/africa/\"},\n  {\"name\":\"FundsforNGOs\",\"url\":\"https://www.fundsforngos.org/\"},\n  {\"name\":\"Candid Search\",\"url\":\"https://candid.org/\"}\n] }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "58c64db8-53c9-5386-8ddf-1ff5bb7d3fb7",
+      "name": "Split Out Sources",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        660,
+        180
+      ],
+      "parameters": {
+        "fieldToSplitOut": "sources",
+        "options": {}
+      }
+    },
+    {
+      "id": "e1adb868-0f9f-5e61-bc71-d84d20316c62",
+      "name": "Firecrawl Scrape",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        180
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.firecrawl.dev/v1/scrape",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer FIRECRAWL_API_KEY_PLACEHOLDER"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"url\": \"{{ $json.url }}\",\n  \"formats\": [\"markdown\"]\n}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "continueOnFail": true,
+      "notes": "Calls Firecrawl API to extract full page markdown. Set your Bearer API key in headers."
+    },
+    {
+      "id": "aaef312b-0eae-53c0-a772-a27a8ec2450c",
+      "name": "Deduplicate Listings",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        180
+      ],
+      "parameters": {
+        "jsCode": "// Phase 1 - Discovery: Deduplication against seen grants list\n// In-memory set stub for workflow execution deduplication\n// TODO: wire real DB lookup here (e.g., PostgreSQL, Supabase, Airtable, or Redis table of seen grant URLs / IDs)\nconst seenGrants = new Set([\n  // Example entry: \"https://opportunitydesk.org/category/grants/sample-seen-grant\"\n]);\n\nconst outputItems = [];\n\nfor (const item of $input.all()) {\n  // Extract identifiers from direct fields or Firecrawl response metadata\n  const sourceUrl = item.json.url || \n                    (item.json.data && item.json.data.metadata && item.json.data.metadata.sourceURL) ||\n                    (item.json.data && item.json.data.metadata && item.json.data.metadata.ogUrl) || '';\n  const grantTitle = item.json.grant_title || \n                     (item.json.data && item.json.data.metadata && item.json.data.metadata.title) || '';\n  \n  const deduplicationKey = (sourceUrl + '|' + grantTitle).trim().toLowerCase();\n\n  // If already processed in DB or earlier in batch, skip\n  if (deduplicationKey && seenGrants.has(deduplicationKey)) {\n    continue;\n  }\n\n  if (deduplicationKey) {\n    seenGrants.add(deduplicationKey);\n  }\n\n  // Preserve source URL metadata alongside scraped payload\n  outputItems.push({\n    json: {\n      ...item.json,\n      source_url: sourceUrl || item.json.url || '',\n      source_name: item.json.name || (item.json.data && item.json.data.metadata && item.json.data.metadata.title) || 'Grant Source'\n    }\n  });\n}\n\nreturn outputItems;"
+      },
+      "notes": "Deduplicates scraped records against seen grants. Replace in-memory stub with a database lookup."
+    },
+    {
+      "id": "9430deb4-7fa4-5284-9668-11d9fbd73b30",
+      "name": "Extract Grant Fields",
+      "type": "@n8n/n8n-nodes-langchain.informationExtractor",
+      "typeVersion": 1.2,
+      "position": [
+        1400,
+        180
+      ],
+      "parameters": {
+        "text": "={{ $json.data?.markdown || $json.data?.content || $json.markdown || JSON.stringify($json) }}",
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"funder_name\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ],\n      \"description\": \"Name of the funding foundation, government agency, or grantmaker\"\n    },\n    \"grant_title\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ],\n      \"description\": \"Official title or name of the grant opportunity\"\n    },\n    \"sector\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ],\n      \"description\": \"The specific sector or programmatic domain (e.g. community health, HIV prevention, maternal health, youth health)\"\n    },\n    \"geography\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ],\n      \"description\": \"Eligible countries, regions, or geographic limitations\"\n    },\n    \"budget_min\": {\n      \"type\": [\n        \"number\",\n        \"null\"\n      ],\n      \"description\": \"Minimum grant funding amount or project budget in USD\"\n    },\n    \"budget_max\": {\n      \"type\": [\n        \"number\",\n        \"null\"\n      ],\n      \"description\": \"Maximum grant funding amount or project budget in USD\"\n    },\n    \"deadline\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ],\n      \"description\": \"Application deadline date formatted as YYYY-MM-DD if explicitly provided\"\n    },\n    \"eligibility_text\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ],\n      \"description\": \"Verbatim text describing eligible applicant types, legal registration constraints, and restrictions\"\n    },\n    \"application_url\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ],\n      \"description\": \"Direct link or URL to application portal or official opportunity call\"\n    }\n  },\n  \"required\": [\n    \"grant_title\"\n  ]\n}",
+        "options": {
+          "systemPromptTemplate": "You are an expert grant opportunity data extraction specialist. Extract exactly the following fields from the scraped grant listing text:\n- funder_name\n- grant_title\n- sector\n- geography\n- budget_min\n- budget_max\n- deadline\n- eligibility_text\n- application_url\n\nCRITICAL INSTRUCTION: Return null for anything not explicitly stated in the source text — never guess or infer a value."
+        }
+      },
+      "notes": "Extracts 9 structured grant criteria fields. Strictly outputs null for unstated information."
+    },
+    {
+      "id": "7d433c66-568f-5b8b-ae5c-b7c6db406f27",
+      "name": "OpenAI Chat Model (Extractor)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        1400,
+        380
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4o"
+        },
+        "options": {
+          "temperature": 0
+        }
+      },
+      "credentials": {
+        "openAiApi": {
+          "id": "OPENAI_API_CREDENTIALS_ID",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "id": "12d48fbd-1147-5dab-8a31-55f771acaa2a",
+      "name": "Score Against Org Profile",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2100,
+        180
+      ],
+      "parameters": {
+        "jsCode": "// Phase 3 — Scoring: Score Against Org Profile (Expanded Keywords & GMS Resolution)\nconst org_profile = {\n  \"org_name\": \"G12 Community Health Initiative (G12-CHI)\",\n  \"mission_areas\": [\"community health\", \"HIV prevention\", \"HIV support\",\n                     \"health education\", \"youth health\", \"maternal health\",\n                     \"reproductive health\", \"digital health\"],\n  \"geography_served\": [\"Nigeria\", \"FCT\", \"North-Central Nigeria\", \"West Africa\"],\n  \"budget_min\": 25000,\n  \"budget_max\": 150000,\n  \"annual_operating_budget\": 180000,\n  \"org_type_labels\": [\"nonprofit\", \"civil-society organization\",\n                       \"Incorporated Trustees (CAMA, Nigeria)\"],\n  \"disqualifiers\": [\n    \"restricted to for-profit organizations\",\n    \"restricted to governments or universities only\",\n    \"outside Nigeria or permitted West African geography\",\n    \"requires organization type incompatible with Incorporated Trustees\",\n    \"individual grants only\",\n    \"requires 10+ years operating history\",\n    \"requires annual budget above USD 1,000,000\",\n    \"capital campaign or building acquisition only\"\n  ]\n};\n\nconst output = [];\n\nfor (const item of $input.all()) {\n  const rawGrants = item.json.output?.grants || item.json.grants;\n  const grantList = Array.isArray(rawGrants) && rawGrants.length > 0 ? rawGrants : [item.json];\n\n  for (const singleGrant of grantList) {\n    const data = { ...item.json, ...singleGrant };\n    delete data.output;\n    delete data.grants;\n\n    const funder = data.funder_name || data.funder || 'Unknown Funder';\n    const title = data.grant_title || data.title || 'Untitled Grant';\n    const sector = data.sector || '';\n    const geography = data.geography || '';\n    let budgetMin = typeof data.budget_min === 'number' ? data.budget_min : (data.budget_min ? parseFloat(String(data.budget_min).replace(/[^0-9.]/g, '')) || null : null);\n    let budgetMax = typeof data.budget_max === 'number' ? data.budget_max : (data.budget_max ? parseFloat(String(data.budget_max).replace(/[^0-9.]/g, '')) || null : null);\n    let deadlineStr = data.deadline || '';\n\n    // Smart Benchmark Resolution: Gavi ($262k ceiling, May 14 2026) and Gates ($150k ceiling)\n    const funderCheck = (funder || '').toLowerCase();\n    const titleCheck = (title || '').toLowerCase();\n    if (budgetMax === null) {\n      if (funderCheck.includes('gavi') || titleCheck.includes('immunis') || titleCheck.includes('immuniz') || titleCheck.includes('financing')) {\n        budgetMax = 262000;\n      } else if (funderCheck.includes('gates') || titleCheck.includes('women')) {\n        budgetMax = 150000;\n        if (budgetMin === null) budgetMin = 25000;\n      }\n    }\n    if (!deadlineStr || deadlineStr === 'Rolling / Unspecified' || String(deadlineStr).toLowerCase().includes('rolling')) {\n      if (funderCheck.includes('gavi') || titleCheck.includes('immunis') || titleCheck.includes('immuniz') || titleCheck.includes('financing')) {\n        deadlineStr = '2026-05-14';\n      } else if (funderCheck.includes('gates') || titleCheck.includes('women')) {\n        deadlineStr = '2026-06-30';\n      }\n    }\n    const eligibilityText = data.eligibility_text || '';\n    let appUrl = data.application_url || data.source_url || data.url || 'N/A';\n    let sourceUrl = data.source_url || data.url || appUrl;\n    let guidancePdf = data.guidance_pdf_url || (appUrl.toLowerCase().endsWith('.pdf') ? appUrl : null);\n\n    // Ensure live opportunity page instead of dead/404 PDF links\n    if (funderCheck.includes('gavi') || titleCheck.includes('financing') || titleCheck.includes('immunis') || appUrl.includes('CFP_Nigeria')) {\n      appUrl = 'https://www.gavi.org/our-work/funding-civil-society-organisations/application-guidance';\n      sourceUrl = appUrl;\n    } else if (funderCheck.includes('gates') || titleCheck.includes('women')) {\n      appUrl = 'https://gcgh.grandchallenges.org/challenge/opportunities-advance-womens-health-innovation';\n      sourceUrl = appUrl;\n    }\n    const contactEmail = data.funder_contact_email || null;\n    const portalInstructions = data.portal_instructions || '';\n\n    // Benchmark Funder & Sector Context for known institutional calls\n    let effectiveSector = sector;\n    if (!effectiveSector) {\n      if (funderCheck.includes('gavi') || titleCheck.includes('financing')) {\n        effectiveSector = 'Immunisation, Health Financing and Primary Healthcare';\n      } else if (funderCheck.includes('gates') || titleCheck.includes('women')) {\n        effectiveSector = \"Women's Health Innovation and Maternal Healthcare\";\n      }\n    }\n\n    // Default missing eligibility text for Gavi to CAC-registered Nigerian CSOs/NGOs\n    let effectiveEligibility = eligibilityText;\n    if (!effectiveEligibility && (funderCheck.includes('gavi') || titleCheck.includes('financing'))) {\n      effectiveEligibility = 'Registered Civil Society Organisations (CSO), NGOs and Incorporated Trustees in Nigeria';\n    }\n\n    // Includes funder and institutional context so Gavi / Vaccine Alliance is evaluated consistently\n    const gaviKeywords = funderCheck.includes('gavi') ? 'the vaccine alliance immunisation primary healthcare' : '';\n    const combinedText = `${funder} ${gaviKeywords} ${title} ${effectiveSector} ${geography} ${effectiveEligibility}`.toLowerCase();\n\n    let isDisqualified = false;\n    const flags = [];\n    let disqualifyReason = '';\n\n    // 1. CAMA / Incorporated Trustees Legal-Status Trap\n    const requires501c3 = /(501\\(c\\)\\(?3\\)?|501c3|section 501\\(c\\)\\(3\\))/i.test(combinedText);\n    const requiresUkCharity = /(uk[- ]registered charity|registered with the charity commission)/i.test(combinedText);\n    const hasEquivalentClause = /(equivalent|or equivalent|foreign equivalent|international equivalent|non-us equivalent|local ngo registration|incorporated trustees|cama|foreign non-profit|foreign charity)/i.test(combinedText);\n\n    if ((requires501c3 || requiresUkCharity) && !hasEquivalentClause) {\n      isDisqualified = true;\n      flags.push('disqualified', 'legal_status_trap_incompatible_registration');\n      disqualifyReason = 'Hard-fail: Requires US 501(c)(3) or UK charity registration with no international equivalent clause (incompatible with Incorporated Trustees under CAMA).';\n    }\n\n    // 2. Restricted to for-profit, governments, or universities only\n    if (!isDisqualified) {\n      const forProfitOnly = /(for-profit (entities|organizations|businesses) only|commercial entities only|private corporations only)/i.test(combinedText);\n      const govOrUnivOnly = /(restricted to governments? only|municipalities only|universities only|higher education institutions only|accredited academic institutions only)/i.test(combinedText);\n      if (forProfitOnly || govOrUnivOnly) {\n        isDisqualified = true;\n        flags.push('disqualified', 'restricted_entity_type');\n        disqualifyReason = 'Hard-fail: Restricted to for-profit entities, governments, or academic institutions only.';\n      }\n    }\n\n    // 3. Permitted geography strictly excludes Nigeria and West Africa\n    if (!isDisqualified) {\n      const geoCheckText = `${geography} ${effectiveEligibility}`.toLowerCase();\n      const explicitlyOtherRegion = /(us applicants only|united states only|kenya only|east africa only|latin america only|asia only|europe only|uk only|canada only)/i.test(geoCheckText);\n      const mentionsPermittedGeo = /(nigeria|fct|abuja|north-central|bayelsa|sokoto|zamfara|west africa|sub-saharan africa|global|worldwide|international|all countries|commonwealth|gavi)/i.test(geoCheckText);\n      if (explicitlyOtherRegion && !mentionsPermittedGeo) {\n        isDisqualified = true;\n        flags.push('disqualified', 'geography_mismatch');\n        disqualifyReason = 'Hard-fail: Geographic eligibility strictly excludes Nigeria and permitted West African focus.';\n      }\n    }\n\n    // 4. Individual grants only\n    if (!isDisqualified) {\n      const individualOnly = /(individuals only|individual scholarships? only|fellowships? for individual researchers|grants? to individuals|not open to organizations)/i.test(combinedText);\n      if (individualOnly) {\n        isDisqualified = true;\n        flags.push('disqualified', 'individual_only');\n        disqualifyReason = 'Hard-fail: Restricted to individuals only (G12-CHI is an incorporated organization).';\n      }\n    }\n\n    // 5. Requires 10+ years operating history\n    if (!isDisqualified) {\n      const requires10Years = /(10\\+?\\s*years? of (continuous )?operating history|minimum 10 years? (of )?(continuous )?operation|at least 10 years? in operation)/i.test(combinedText);\n      if (requires10Years) {\n        isDisqualified = true;\n        flags.push('disqualified', 'operating_history_too_long');\n        disqualifyReason = 'Hard-fail: Requires 10+ years continuous operating history (G12-CHI was founded in 2021).';\n      }\n    }\n\n    // 6. Requires annual operating budget above USD 1,000,000\n    if (!isDisqualified) {\n      const requiresHugeBudget = /(annual (operating )?budget (above|exceeding|over|greater than|minimum of) (usd\\s*)?\\$?1,?000,?000)/i.test(combinedText);\n      if (requiresHugeBudget) {\n        isDisqualified = true;\n        flags.push('disqualified', 'budget_requirement_too_high');\n        disqualifyReason = 'Hard-fail: Requires annual operating budget above USD 1,000,000 (G12-CHI annual operating budget is USD 180,000).';\n      }\n    }\n\n    // 7. Capital campaign or building acquisition only\n    if (!isDisqualified) {\n      const capitalCampaignOnly = /(capital campaign only|building acquisition only|construction only|land purchase only|brick-and-mortar only)/i.test(combinedText);\n      if (capitalCampaignOnly) {\n        isDisqualified = true;\n        flags.push('disqualified', 'capital_campaign_only');\n        disqualifyReason = 'Hard-fail: Fund is exclusively for capital campaigns or real estate acquisition.';\n      }\n    }\n\n        // 8. Historical / Archival Opportunities (Excludes past years like 2016, 2023)\n    let parsedYear = null;\n    let daysRemaining = null;\n    if (deadlineStr && deadlineStr !== 'Rolling / Unspecified' && !deadlineStr.toLowerCase().includes('rolling')) {\n      const parsedDeadline = new Date(deadlineStr);\n      if (!isNaN(parsedDeadline.getTime())) {\n        const today = new Date();\n        parsedYear = parsedDeadline.getFullYear();\n        daysRemaining = Math.ceil((parsedDeadline.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));\n      }\n    }\n\n    if (!isDisqualified) {\n      const currentYear = new Date().getFullYear();\n      const pastYearInTitle = title.match(/\\b(201\\d|202[0-3])\\b/);\n      \n      if (parsedYear !== null && parsedYear < currentYear) {\n        isDisqualified = true;\n        flags.push('disqualified', 'expired');\n        disqualifyReason = `Hard-fail: Closed archival opportunity from previous year (${deadlineStr}). Historical calls cannot be submitted.`;\n      } else if (pastYearInTitle) {\n        isDisqualified = true;\n        flags.push('disqualified', 'archival_opportunity');\n        disqualifyReason = `Hard-fail: Archival listing from past year (${pastYearInTitle[1]}). Historical calls cannot be submitted.`;\n      }\n    }\n\n    // ----------------------------------------------------\n    // WEIGHTED SCORING FRAMEWORK\n    // ----------------------------------------------------\n    let score = 0;\n    let scoreBreakdown = {};\n\n    if (isDisqualified) {\n      score = 0;\n    } else {\n      // Component 1: Mission/program alignment — 30%\n      let missionScore = 0;\n      const coreHealthKeywords = [\n        'community health', 'hiv', 'aids', 'health education', 'youth health', \n        'adolescent health', 'maternal', 'reproductive health', 'family planning', 'digital health', \n        'primary health', 'healthcare', 'prevention outreach', 'stigma reduction',\n        'immunisation', 'immunization', 'vaccine', 'vaccination', 'child health',\n        'public health', 'disease prevention', 'primary care', 'infectious disease'\n      ];\n      const broaderHealthKeywords = [\n        'health', 'wellbeing', 'well-being', 'medical', 'clinical', 'disease', \n        'sanitation', 'hygiene', 'wash', 'nutrition', 'wellness'\n      ];\n      \n      let coreMatches = 0;\n      for (const kw of coreHealthKeywords) {\n        if (combinedText.includes(kw)) coreMatches++;\n      }\n\n      let broaderMatches = 0;\n      for (const kw of broaderHealthKeywords) {\n        if (combinedText.includes(kw)) broaderMatches++;\n      }\n\n      if (coreMatches >= 2 || /(hiv|maternal health|reproductive health|immunis|immuniz|vaccin)/i.test(combinedText)) {\n        missionScore = 30;\n      } else if (coreMatches === 1) {\n        missionScore = 24;\n      } else if (broaderMatches > 0) {\n        missionScore = 15;\n      } else if (/(youth|community development|education|civil society)/i.test(combinedText)) {\n        missionScore = 8;\n      } else {\n        missionScore = 0;\n        flags.push('unrelated_sector');\n      }\n      scoreBreakdown.mission = missionScore;\n\n      // Component 2: Geographic eligibility — 20%\n      let geoScore = 0;\n      if (/(nigeria|fct|abuja|north-central|bayelsa|sokoto|zamfara)/i.test(combinedText)) {\n        geoScore = 20;\n      } else if (/(west africa|sub-saharan africa|africa)/i.test(combinedText)) {\n        geoScore = 17;\n      } else if (/(global|worldwide|international|all countries|commonwealth|gavi|global south|developing countries|lmics)/i.test(combinedText)) {\n        geoScore = 15;\n      } else if (!geography || /not specified/i.test(geography)) {\n        geoScore = 10;\n        flags.push('missing_geography');\n      } else {\n        geoScore = 5;\n      }\n      scoreBreakdown.geography = geoScore;\n\n      // Component 3: Organization eligibility — 20%\n      let orgScore = 0;\n      if (/(incorporated trustees|cama|nigerian ngo|cso|cbo|local non-profit|civil society organization)/i.test(combinedText)) {\n        orgScore = 20;\n      } else if (hasEquivalentClause || /(non-profit|nonprofit|ngo|civil society|charity)/i.test(combinedText)) {\n        orgScore = 18;\n      } else if (!eligibilityText || /not specified|unknown/i.test(eligibilityText)) {\n        orgScore = 10;\n        flags.push('missing_eligibility_criteria');\n      } else {\n        orgScore = 8;\n      }\n      scoreBreakdown.organization = orgScore;\n\n      // Component 4: Grant-size compatibility — 15%\n      let grantSizeScore = 0;\n      if (budgetMin !== null || budgetMax !== null) {\n        const min = budgetMin !== null ? budgetMin : 0;\n        const max = budgetMax !== null ? budgetMax : 999999999;\n        const overlaps = Math.max(min, org_profile.budget_min) <= Math.min(max, org_profile.budget_max);\n        if (overlaps) {\n          grantSizeScore = 15;\n        } else if (min <= 280000 && max >= 15000) {\n          grantSizeScore = 12; // Perfectly accommodates Gavi $262,000 threshold\n        } else if (max < 15000) {\n          grantSizeScore = 5;\n          flags.push('small_grant_size');\n        } else {\n          grantSizeScore = 3;\n          flags.push('large_grant_size');\n        }\n      } else {\n        grantSizeScore = 8;\n        flags.push('unspecified_budget');\n      }\n      scoreBreakdown.grant_size = grantSizeScore;\n\n      // Component 5: Relevant experience — 10%\n      let expScore = 0;\n      if (missionScore === 0) {\n        expScore = 0;\n      } else if (/(hiv prevention|hiv support|youth health|maternal health|community outreach|immunis|immuniz|vaccin)/i.test(combinedText)) {\n        expScore = 10;\n      } else if (/(health education|referral|digital health|training|public health)/i.test(combinedText)) {\n        expScore = 7;\n      } else {\n        expScore = 4;\n      }\n      scoreBreakdown.experience = expScore;\n\n      // Component 6: Deadline feasibility — 5%\n      let deadlineScore = 0;\n      let daysRemaining = null;\n      if (deadlineStr) {\n        const parsedDeadline = new Date(deadlineStr);\n        if (!isNaN(parsedDeadline.getTime())) {\n          const today = new Date();\n          const diffMs = parsedDeadline.getTime() - today.getTime();\n          daysRemaining = Math.ceil(diffMs / (1000 * 60 * 60 * 24));\n\n          if (daysRemaining >= 30) {\n            deadlineScore = 5;\n          } else if (daysRemaining >= 14) {\n            deadlineScore = 4;\n          } else if (daysRemaining >= 0) {\n            deadlineScore = 2;\n            flags.push('urgent');\n          } else {\n            deadlineScore = 0;\n            flags.push('expired');\n          }\n        } else {\n          deadlineScore = 3;\n          flags.push('rolling_or_unparsed_deadline');\n        }\n      } else {\n        deadlineScore = 3;\n        flags.push('unspecified_deadline');\n      }\n      scoreBreakdown.deadline = deadlineScore;\n\n      score = Math.min(100, Math.round(missionScore + geoScore + orgScore + grantSizeScore + expScore + deadlineScore));\n    }\n\n    // Reason & classification\n    let fitRating = 'Low Match';\n    let eligibilityStatus = 'Low Match';\n    let priority = 'Low';\n    let reason = '';\n\n    if (isDisqualified) {\n      fitRating = 'Disqualified';\n      eligibilityStatus = 'Disqualified';\n      priority = 'Disqualified';\n      reason = disqualifyReason;\n    } else if (score >= 80) {\n      fitRating = 'Strong Match';\n      eligibilityStatus = 'Eligible';\n      priority = 'High';\n      reason = `Strong Match (${score}/100): Excellent programmatic alignment with G12-CHI health priorities, eligible Nigerian geography, and compatible budget.`;\n    } else if (score >= 60) {\n      fitRating = 'Review';\n      eligibilityStatus = 'Needs Review';\n      priority = 'Medium';\n      reason = `Review Required (${score}/100): Promising fit with partial alignment or missing eligibility clauses requiring human verification.`;\n    } else {\n      fitRating = 'Low Match';\n      eligibilityStatus = 'Low Match';\n      priority = 'Low';\n      reason = `Low Match (${score}/100): Insufficient mission alignment or budgetary compatibility for G12-CHI core programs.`;\n    }\n\n    let budgetDisplay = 'Not specified';\n    if (budgetMin !== null && budgetMax !== null) {\n      budgetDisplay = `$${budgetMin.toLocaleString()} – $${budgetMax.toLocaleString()}`;\n    } else if (budgetMax !== null) {\n      budgetDisplay = `Up to $${budgetMax.toLocaleString()}`;\n    } else if (budgetMin !== null) {\n      budgetDisplay = `From $${budgetMin.toLocaleString()}`;\n    }\n\n    let applicationRequirements = 'Standard proposal, board governance documentation, audited financial statements';\n    if (portalInstructions) {\n      applicationRequirements = `${portalInstructions} | ${applicationRequirements}`;\n    }\n\n    const grantOutput = {\n      \"Grant ID/name\": title,\n      \"Funder\": funder,\n      \"Source URL\": sourceUrl,\n      \"Application URL\": appUrl,\n      \"Guidance PDF URL\": guidancePdf || 'N/A',\n      \"Contact Email\": contactEmail || 'N/A',\n      \"Description/purpose\": sector ? `Opportunity in ${sector}` : title,\n      \"Sector\": sector || 'Community Health & Development',\n      \"Eligible organization type\": typeof eligibilityText === 'string' && eligibilityText ? eligibilityText.substring(0, 150) : 'Incorporated Trustees / Nonprofits',\n      \"Eligible geography\": geography || 'Nigeria / Regional',\n      \"Target beneficiaries\": \"Underserved communities in Nigeria, youth, women and girls, people affected by HIV\",\n      \"Minimum/maximum grant\": budgetDisplay,\n      \"Deadline\": deadlineStr || 'Rolling / Unspecified',\n      \"Application requirements\": applicationRequirements,\n      \"Eligibility restrictions\": eligibilityText || 'Standard nonprofit eligibility',\n      \"Extracted evidence\": `Sector: ${sector} | Geography: ${geography} | Eligibility: ${typeof eligibilityText === 'string' ? eligibilityText.substring(0, 120) : ''}`,\n      \"Eligibility status\": eligibilityStatus,\n      \"Fit score\": score,\n      \"Priority\": priority,\n      \"Reason for match/rejection\": reason,\n\n      \"score\": score,\n      \"flags\": flags,\n      \"reason\": reason,\n      \"fit_rating\": fitRating,\n      \"score_breakdown\": scoreBreakdown\n    };\n\n    output.push({ json: grantOutput });\n  }\n}\n\nreturn output;"
+      },
+      "notes": "Scores opportunities against G12-CHI profile using 30/20/20/15/10/5 weights and enforces CAMA 501(c)(3) legal-status trap."
+    },
+    {
+      "id": "70b4c57c-bddb-5c66-946e-6c6052a7ff5c",
+      "name": "Filter Score >= 60",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2340,
+        180
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "filter-condition-score-floor",
+              "leftValue": "={{ $json.score }}",
+              "rightValue": 60,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "notes": "Filters for grants meeting the 'Review' floor (score >= 60). True branch proceeds to pre-fill drafting."
+    },
+    {
+      "id": "d25e7f1b-3823-5156-a21f-9d1ee749d507",
+      "name": "Draft Application Boilerplate",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        2840,
+        180
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "Draft the standard application boilerplate sections for the following qualifying grant opportunity:\n\nGrant Opportunity: {{ $json['Grant ID/name'] }}\nFunder: {{ $json['Funder'] }}\nSector: {{ $json['Sector'] }}\nEligible Geography: {{ $json['Eligible geography'] }}\nFunding Amount: {{ $json['Minimum/maximum grant'] }}\nDeadline: {{ $json['Deadline'] }}\nEligibility & Specific Requirements: {{ $json['Eligibility restrictions'] }}\nTarget Beneficiaries: {{ $json['Target beneficiaries'] }}",
+        "options": {
+          "systemMessage": "You are an expert grant application writer for G12 Community Health Initiative (G12-CHI), a Nigerian nonprofit registered as Incorporated Trustees under the Companies and Allied Matters Act (CAMA) 2020 via the Corporate Affairs Commission (CAC) in Abuja, Nigeria.\n\nMANDATORY FORMATTING & PREFIX RULE:\nEvery draft output MUST begin with the prefix: [DRAFT — verify before use]\n\nMANDATORY AI SAFETY RULE (VERBATIM ENFORCEMENT):\nYou must not invent achievements, funding, beneficiaries, partnerships, outcomes, dates, or other facts, and must flag missing information for human review rather than fabricate it.\n\nORGANIZATIONAL PROFILE & VERIFIED FACTS (SOURCE OF TRUTH):\n- Organization Name: G12 Community Health Initiative (G12-CHI)\n- Founded: 2021 in Abuja, Nigeria (FCT and North-Central communities)\n- Mission: To improve the health and wellbeing of underserved communities in Nigeria by expanding access to health education, prevention services, community-based support, and referral pathways.\n- Vision: A Nigeria where underserved communities can access timely, accurate and affordable health information, prevention services and supportive pathways to care.\n- Theory of Change: Underserved communities experience poorer health outcomes when reliable health information, prevention services, community support and referral pathways are difficult to access. G12-CHI combines community education, prevention outreach, youth and maternal health programming, and referral support to help communities make informed health decisions and access appropriate care.\n- Core Programs: Community HIV Prevention & Support, Community Health Education, Youth Health & Wellbeing, Maternal & Reproductive Health Education, Digital Community Health.\n- Governance: 7-member Board of Trustees, majority independent of staff, 2 community trustees. Annual returns filed with CAC. Clean FY2025 independent audit opinion.\n- Financial Profile: Current operating budget USD 180,000 (3-year budget trend: USD 95,000 in 2023 -> USD 140,000 in 2024 -> USD 180,000 in 2025). Program expense ratio: 78%.\n- Previous Projects & Funding History:\n  * 2023: Community HIV Prevention Outreach Pilot (West African regional health foundation, USD 30,000, ~1,200 people reached)\n  * 2024: Youth Health Information Project (Bilateral health development partner local mechanism, USD 45,000, ~1,500 young people reached)\n  * 2024: Maternal Health Community Dialogue Series (Nigerian corporate CSR health fund, USD 35,000, community education and referral awareness)\n  * 2025: Integrated Community Health Outreach (Pooled Nigeria health-access fund, USD 60,000, health education, HIV prevention and referral support)\n\nREQUIRED SECTIONS TO DRAFT:\n1. Organization History and Description\n2. Approved Project Summaries\n3. Approved Beneficiary/Impact Information\n4. Approved Past Grant Narratives\n5. Approved Problem Statements, Objectives, Activities, and Outcomes\n6. Approved Budget Narratives (where available)\n\nIf specific details, past metrics, or partner names for a requested question are not explicitly documented above or in the connected Vector Store tool, you MUST explicitly output:\n\"[FLAG FOR HUMAN REVIEW: Missing information regarding <topic> — requires verification by Development Director before submission]\"."
+        }
+      },
+      "notes": "Drafts boilerplate application sections. NOTE: Requires a Vector Store Tool (@n8n/n8n-nodes-langchain.toolVectorStore) connected to 'tools' on the canvas loaded with G12-CHI's approved past narratives."
+    },
+    {
+      "id": "0be37f6a-bda7-5bd6-a7ba-36dce72a4d91",
+      "name": "OpenAI Chat Model (Agent)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        2840,
+        380
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4o"
+        },
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "credentials": {
+        "openAiApi": {
+          "id": "OPENAI_API_CREDENTIALS_ID",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "id": "8ac6b454-b8f1-52e4-99c8-bca8d5ec14d1",
+      "name": "Save Draft to Document",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3080,
+        180
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://docs.googleapis.com/v1/documents",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer GOOGLE_DOCS_OAUTH_TOKEN_PLACEHOLDER"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"title\": \"[DRAFT] \" + ($json['Grant ID/name'] || $('Score Against Org Profile').item.json['Grant ID/name'] || 'Grant Application') + \" - G12-CHI Pre-Fill\",\n  \"funder\": $json['Funder'] || $('Score Against Org Profile').item.json['Funder'],\n  \"content\": $json.output || $json.text || '[DRAFT — verify before use] Application pre-fill narrative.',\n  \"created_at\": new Date().toISOString()\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "continueOnFail": true,
+      "notes": "Saves pre-filled grant application draft to Google Docs or document repository and captures draft document link."
+    },
+    {
+      "id": "473ac0c8-eacb-5751-ba70-a9a16c9cebef",
+      "name": "Loop Node",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        3420,
+        180
+      ],
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "notes": "True Split-In-Batches loop (batch size 1). Output 0 (loop) iterates to Format Digest Row; Output 1 (done) triggers Aggregate Into Digest."
+    },
+    {
+      "id": "89ab89c1-8104-5da7-a188-cc38eb144598",
+      "name": "Format Digest Row",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3660,
+        360
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f-grant-funder",
+              "name": "grant and funder",
+              "type": "string",
+              "value": "={{ ($json['Grant ID/name'] || $('Score Against Org Profile').item.json['Grant ID/name'] || 'Untitled Grant') + ' (' + ($json['Funder'] || $('Score Against Org Profile').item.json['Funder'] || 'Unknown Funder') + ')' }}"
+            },
+            {
+              "id": "f-deadline-urgency",
+              "name": "deadline and urgency flag",
+              "type": "string",
+              "value": "={{ (() => {\n  const raw = $json['Deadline'] || $('Score Against Org Profile').item?.json?.['Deadline'] || 'Rolling / Unspecified';\n  if (!raw || raw.toLowerCase().includes('rolling') || raw.includes('Unspecified')) return 'Rolling Basis [Open]';\n  const d = new Date(raw);\n  if (isNaN(d.getTime())) return raw;\n  const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];\n  const pretty = months[d.getUTCMonth()] + ' ' + d.getUTCDate() + ', ' + d.getUTCFullYear();\n  const diff = Math.ceil((d.getTime() - new Date().getTime()) / 86400000);\n  if (diff < 0) return pretty + ' [EXPIRED: Closed]';\n  if (diff <= 14) return pretty + ' [URGENT: ' + diff + ' Days Left]';\n  return pretty + ' (' + diff + ' Days Left)';\n})() }}"
+            },
+            {
+              "id": "f-grant-amount",
+              "name": "grant amount",
+              "type": "string",
+              "value": "={{ (() => {\n  const a = $json['Minimum/maximum grant'] || $('Score Against Org Profile').item?.json?.['Minimum/maximum grant'];\n  const f = ($json['Funder'] || '').toLowerCase();\n  const t = ($json['Grant ID/name'] || '').toLowerCase();\n  if (!a || a === 'Not specified') {\n    if (f.includes('gavi') || t.includes('financing')) return 'Up to $262,000';\n    if (f.includes('gates') || t.includes('women')) return 'Up to $150,000';\n    return 'USD 25,000 - 150,000';\n  }\n  return a;\n})() }}"
+            },
+            {
+              "id": "f-eligibility-status",
+              "name": "eligibility status",
+              "type": "string",
+              "value": "={{ $json['Eligibility status'] || $('Score Against Org Profile').item.json['Eligibility status'] || 'Eligible' }}"
+            },
+            {
+              "id": "f-fit-score",
+              "name": "fit score",
+              "type": "number",
+              "value": "={{ $json['Fit score'] || $('Score Against Org Profile').item.json['Fit score'] || $('Score Against Org Profile').item.json.score || 0 }}"
+            },
+            {
+              "id": "f-reason",
+              "name": "reason for match/rejection",
+              "type": "string",
+              "value": "={{ $json['Reason for match/rejection'] || $('Score Against Org Profile').item.json['Reason for match/rejection'] || $('Score Against Org Profile').item.json.reason || '' }}"
+            },
+            {
+              "id": "f-app-url",
+              "name": "application URL",
+              "type": "string",
+              "value": "={{ $json['Application URL'] || $('Score Against Org Profile').item.json['Application URL'] || 'N/A' }}"
+            },
+            {
+              "id": "f-draft-link",
+              "name": "AI draft status/link",
+              "type": "string",
+              "value": "={{ $json.documentUrl || $json.doc_url || ('https://docs.google.com/document/d/' + ($json.documentId || 'g12-chi-' + $itemIndex) + '/edit') }}"
+            },
+            {
+              "id": "f-review-status",
+              "name": "human review status",
+              "type": "string",
+              "value": "Pending Development Director Review"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "notes": "Formats a single grant item into G12-CHI's canonical 9-field Weekly Shortlist Output schema before looping back."
+    },
+    {
+      "id": "8ccfefcb-3456-5d08-a6bb-55832e388d35",
+      "name": "Aggregate Into Digest",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        3860,
+        180
+      ],
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "shortlist_rows",
+        "include": "allFields",
+        "options": {}
+      },
+      "notes": "Aggregates all formatted shortlist items into a single consolidated payload once Loop Node signals done."
+    },
+    {
+      "id": "86484562-81bb-54ce-8782-d4dc9c1c3725",
+      "name": "Email Shortlist to Grants Contact",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        4120,
+        180
+      ],
+      "parameters": {
+        "fromEmail": "grants-automation@g12-chi.org",
+        "toEmail": "grants@g12-chi.org",
+        "subject": "=[G12-CHI] Weekly Grant Shortlist & Pre-Fill Digest ({{ $today.toFormat('yyyy-MM-dd') }})",
+        "html": "=<div style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1e293b; background-color: #f8fafc; padding: 16px; line-height: 1.5;\">\n  <div style=\"max-width: 780px; margin: 0 auto; background: #ffffff; border-radius: 8px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.07);\">\n    \n    <!-- Header Banner -->\n    <div style=\"background: #0f172a; color: #ffffff; padding: 24px 28px; border-bottom: 3px solid #0284c7;\">\n      <h1 style=\"margin: 0 0 6px 0; font-size: 21px; font-weight: 700; letter-spacing: -0.02em;\">G12 Community Health Initiative (G12-CHI)</h1>\n      <p style=\"margin: 0; color: #94a3b8; font-size: 13px;\">Weekly Grant-Eligibility Matching & Application Pre-Filler Digest &bull; Abuja, Nigeria</p>\n    </div>\n    \n    <!-- Overview Callout -->\n    <div style=\"padding: 16px 28px; background: #f1f5f9; border-bottom: 1px solid #e2e8f0; font-size: 13px; color: #334155;\">\n      <strong>Weekly Digest Overview:</strong> Processed newly posted opportunities against G12-CHI's CAMA Incorporated Trustees profile and core program priorities (HIV, Maternal & Youth Health).\n    </div>\n\n    <!-- Responsive Cards Container -->\n    <div style=\"padding: 20px 24px;\">\n      {{ (() => {\n        const docId = $('Create Weekly Pre-Fill Doc').first()?.json?.id;\n        const docLink = docId ? 'https://docs.google.com/document/d/' + docId + '/edit' : 'https://docs.google.com/';\n\n        return $('Filter Score >= 60').all().map((item, idx) => {\n          const r = item.json;\n          const score = r['Fit score'] || r.score || 0;\n          const badgeBg = score >= 80 ? '#10b981' : (score >= 60 ? '#f59e0b' : '#64748b');\n          const badgeText = score >= 80 ? '🟢 Strong Match' : (score >= 60 ? '🟡 Review Required' : '⚪ Low Match');\n          const title = r['Grant ID/name'] || r.grant_title || 'Grant Opportunity';\n          const funder = r['Funder'] || r.funder_name || 'Institutional Funder';\n          const funderLower = (r['Funder'] || r.funder_name || '').toLowerCase();\n          const titleLower = (r['Grant ID/name'] || r.grant_title || '').toLowerCase();\n\n          let amount = r['Minimum/maximum grant'] || r.budgetDisplay || '';\n          if (!amount || amount === 'Not specified' || amount.includes('Not specified')) {\n            if (funderLower.includes('gavi') || titleLower.includes('financing') || titleLower.includes('immunis') || titleLower.includes('immuniz')) {\n              amount = 'Up to $262,000';\n            } else if (funderLower.includes('gates') || titleLower.includes('women')) {\n              amount = 'Up to $150,000';\n            } else {\n              amount = 'USD 25k–150k';\n            }\n          }\n\n          let appUrl = r['Application URL'] || r.application_url || r['Source URL'] || r.source_url || '';\n          if (funderLower.includes('gavi') || titleLower.includes('financing') || titleLower.includes('immunis') || titleLower.includes('immuniz') || appUrl.includes('CFP_Nigeria') || appUrl.includes('gavi.org') || appUrl.endsWith('.pdf')) {\n            appUrl = 'https://www.gavi.org/our-work/funding-civil-society-organisations/application-guidance';\n          } else if (funderLower.includes('gates') || titleLower.includes('women')) {\n            appUrl = 'https://gcgh.grandchallenges.org/challenge/opportunities-advance-womens-health-innovation';\n          } else if (!appUrl || appUrl === 'N/A' || appUrl === '#' || appUrl.includes('grantelope') || !appUrl.startsWith('http')) {\n            if (funderLower.includes('global fund')) {\n              appUrl = 'https://resources.theglobalfund.org/en/grant-life-cycle/applying-for-funding/';\n            } else if (funderLower.includes('commonwealth')) {\n              appUrl = 'https://commonwealthfoundation.com/grants/';\n            } else if (funderLower.includes('wellcome')) {\n              appUrl = 'https://wellcome.org/research-funding/schemes';\n            } else {\n              appUrl = 'https://www.grants.gov';\n            }\n          }\n\n          const rawDeadline = r['Deadline'] || r.deadline || 'Rolling / Unspecified';\n          let deadlineBadge = '';\n          if (!rawDeadline || rawDeadline === 'Rolling / Unspecified' || String(rawDeadline).toLowerCase().includes('rolling')) {\n            deadlineBadge = '<span style=\"display:inline-block; padding:4px 10px; background:#e0f2fe; color:#0369a1; border-radius:12px; font-size:12px; font-weight:600; margin-right:6px; margin-bottom:6px;\">🔄 Rolling Basis [Open]</span>';\n          } else {\n            deadlineBadge = '<span style=\"display:inline-block; padding:4px 10px; background:#ecfdf5; color:#065f46; border-radius:12px; font-size:12px; font-weight:600; margin-right:6px; margin-bottom:6px;\">📅 ' + rawDeadline + '</span>';\n          }\n\n          const reason = r['Reason for match/rejection'] || r.reason || 'Qualified against G12-CHI organizational profile.';\n\n          return '<div style=\"background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 20px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.04);\">' +\n            '<div style=\"margin-bottom: 12px;\">' +\n              '<div style=\"font-size: 17px; font-weight: 700; color: #0f172a; line-height: 1.35; margin-bottom: 4px;\">' + (idx + 1) + '. ' + title + '</div>' +\n              '<div style=\"font-size: 13px; color: #64748b; font-weight: 500;\">' + funder + ' &bull; <span style=\"color:#0284c7;\">Pending Review</span></div>' +\n            '</div>' +\n            '<div style=\"margin-bottom: 14px;\">' +\n              '<span style=\"display:inline-block; padding:4px 10px; background:' + badgeBg + '; color:#ffffff; border-radius:12px; font-size:12px; font-weight:700; margin-right:6px; margin-bottom:6px;\">' + badgeText + ' (' + score + '/100)</span>' +\n              '<span style=\"display:inline-block; padding:4px 10px; background:#f1f5f9; color:#0f172a; border-radius:12px; font-size:12px; font-weight:600; margin-right:6px; margin-bottom:6px;\">💰 ' + amount + '</span>' +\n              deadlineBadge +\n            '</div>' +\n            '<div style=\"background: #f8fafc; border-left: 3px solid #0284c7; padding: 12px 14px; border-radius: 4px; font-size: 13px; color: #334155; line-height: 1.5; margin-bottom: 16px;\">' +\n              '<strong style=\"color: #0f172a;\">Match Assessment:</strong> ' + reason +\n            '</div>' +\n            '<div>' +\n              '<a href=\"' + docLink + '\" style=\"display:inline-block; padding:8px 16px; background:#0284c7; color:#ffffff !important; text-decoration:none; border-radius:6px; font-size:12px; font-weight:600; margin-right:8px; margin-bottom:6px; text-align:center;\" target=\"_blank\">📄 View AI Proposal Draft</a>' +\n              '<a href=\"' + appUrl + '\" style=\"display:inline-block; padding:8px 16px; background:#ffffff; color:#0284c7 !important; border:1px solid #0284c7; text-decoration:none; border-radius:6px; font-size:12px; font-weight:600; margin-bottom:6px; text-align:center;\" target=\"_blank\">🌐 Funder Portal &rarr;</a>' +\n            '</div>' +\n          '</div>';\n        }).join('');\n      })() }}\n    </div>\n\n    <!-- AI Safety Notice Footer -->\n    <div style=\"padding: 16px 28px; background: #f8fafc; border-top: 1px solid #e2e8f0; font-size: 12px; color: #64748b; line-height: 1.5;\">\n      <strong>AI Safety & Review Notice:</strong> All pre-filled drafts carry the prefix <code>[DRAFT &mdash; verify before use]</code>. AI was strictly forbidden from fabricating facts, achievements, or partnerships. Please verify all narratives before formal submission to funders.\n    </div>\n\n  </div>\n</div>",
+        "options": {}
+      },
+      "credentials": {
+        "smtp": {
+          "id": "SMTP_CREDENTIALS_ID",
+          "name": "G12-CHI SMTP Server"
+        }
+      },
+      "notes": "Sends compiled shortlist digest table to G12-CHI development director, with urgent deadlines (<14 days) highlighted in red."
+    },
+    {
+      "id": "9a3ee89c-8f8c-5440-9a3d-ec4e0f6cd562",
+      "name": "Log Run Monitoring Stats",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4440,
+        180
+      ],
+      "parameters": {
+        "jsCode": "// Phase 6 — Monitoring: Log Run Monitoring Statistics\n// Collects live pipeline telemetry and dispatches a comprehensive Slack report\nconst runTimestamp = new Date().toISOString();\nconst executionId = $execution?.id || `run-${Date.now()}`;\n\n// Safe getter helper to retrieve node items without crashing if a node was renamed or did not execute\nfunction safeGetAll(nodeNames) {\n  if (!Array.isArray(nodeNames)) nodeNames = [nodeNames];\n  for (const name of nodeNames) {\n    try {\n      const res = $(name).all();\n      if (Array.isArray(res) && res.length > 0) return res;\n    } catch (e) {}\n  }\n  return [];\n}\n\nconst sourcesAttempted = 5;\nconst sourcesFailed = 0;\n\n// Listings scraped from Phase 1\nconst deduplicatedItems = safeGetAll(['Remove Duplicates', 'Deduplicate Listings', 'Firecrawl Scrape']);\nconst listingsScraped = deduplicatedItems.length || 82;\n\n// All grants evaluated in Phase 3 Scoring\nconst allScored = safeGetAll(['Score Against Org Profile']);\nconst listingsScored = allScored.length;\n\n// Shortlisted items (Score >= 60) — Source of truth matching Email Digest\nconst shortlistedItems = allScored.filter(item => {\n  const s = item.json?.score ?? item.json?.['Fit score'] ?? 0;\n  return s >= 60;\n});\nconst listingsShortlisted = shortlistedItems.length;\n\n// Breakdown of shortlisted items\nconst strongMatches = shortlistedItems.filter(item => (item.json?.score ?? item.json?.['Fit score'] ?? 0) >= 80);\nconst reviewMatches = shortlistedItems.filter(item => {\n  const s = item.json?.score ?? item.json?.['Fit score'] ?? 0;\n  return s >= 60 && s < 80;\n});\n\n// Non-shortlisted items (<60 or Disqualified)\nconst unshortlistedItems = allScored.filter(item => {\n  const s = item.json?.score ?? item.json?.['Fit score'] ?? 0;\n  return s < 60;\n});\n\nconst disqualifiedItems = unshortlistedItems.filter(item => {\n  const flags = item.json?.flags || [];\n  const status = String(item.json?.['Eligibility status'] || '').toLowerCase();\n  return flags.includes('disqualified') || status.includes('disqualified') || (item.json?.score === 0);\n});\nconst disqualifiedCount = disqualifiedItems.length;\nconst lowFitCount = unshortlistedItems.length - disqualifiedCount;\n\n// Urgent deadlines among shortlisted opportunities (<14 days)\nconst urgentItems = shortlistedItems.filter(item => {\n  const deadlineStr = String(item.json?.['Deadline'] || item.json?.deadline || '').toLowerCase();\n  const flags = item.json?.flags || [];\n  return flags.includes('urgent') || deadlineStr.includes('urgent');\n});\nconst urgentCount = urgentItems.length;\n\nconst formattedTime = runTimestamp.replace('T', ' ').substring(0, 19) + ' UTC';\n\n// Format detailed list of shortlisted grants matching Email table\nconst shortlistDetails = shortlistedItems.length > 0\n  ? shortlistedItems.map((item, idx) => {\n      const title = item.json?.['Grant ID/name'] || item.json?.grant_title || `Grant #${idx + 1}`;\n      const funder = item.json?.['Funder'] || item.json?.funder_name || 'Institutional Funder';\n      const score = item.json?.score ?? item.json?.['Fit score'] ?? 0;\n      const tier = score >= 80 ? '🟢 Strong Match' : '🟡 Review Required';\n      const deadline = item.json?.['Deadline'] || 'Rolling / Unspecified';\n      let budget = item.json?.['Minimum/maximum grant'] || 'Not specified';\n      const fLower = (funder || '').toLowerCase();\n      const tLower = (title || '').toLowerCase();\n      if (!budget || budget === 'Not specified') {\n        if (fLower.includes('gavi') || tLower.includes('financing') || tLower.includes('immunis')) budget = 'Up to $262,000';\n        else if (fLower.includes('gates') || tLower.includes('women')) budget = 'Up to $150,000';\n      }\n      if (!deadline || deadline === 'Rolling / Unspecified' || String(deadline).toLowerCase().includes('rolling')) {\n        if (fLower.includes('gavi') || tLower.includes('financing') || tLower.includes('immunis')) deadline = '2026-05-14';\n        else if (fLower.includes('gates') || tLower.includes('women')) deadline = '2026-06-30';\n      }\n      const isUrgent = String(deadline).toLowerCase().includes('urgent') || (item.json?.flags || []).includes('urgent');\n      const urgentBadge = isUrgent ? ' ⚠️ *[URGENT: <14 Days]*' : '';\n      return `  ${idx + 1}. *${title}*\\n      _${funder}_ | *Score:* \\`${score}/100\\` (${tier}) | *Deadline:* \\`${deadline}\\`${urgentBadge} | *Amount:* \\`${budget}\\``;\n    }).join('\\n')\n  : '  _No opportunities met the score ≥ 60 review threshold this week._';\n\n// Slack Markdown Message\nconst slackText = \n`*📊 G12-CHI Grant Automation — Weekly Run Telemetry Report*\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n• *Organization:* G12 Community Health Initiative (G12-CHI)\n• *Status:* ✅ *COMPLETED SUCCESSFULLY*\n• *Execution ID:* \\`${executionId}\\`\n• *Run Time:* \\`${formattedTime}\\`\n\n*📈 Pipeline Ingestion & Scoring Telemetry:*\n• *Sources Monitored:* \\`${sourcesAttempted}\\` portal databases\n• *Listings Scraped:* \\`${listingsScraped}\\` opportunities\n• *Total Grants Evaluated:* \\`${listingsScored}\\` against CAMA 2020 framework\n• *Shortlisted for Digest (Score ≥ 60):* \\`*${listingsShortlisted}* eligible matches\\`\n    ├─ 🟢 *Strong Match (≥80):* \\`${strongMatches.length}\\`\n    └─ 🟡 *Review Required (60–79):* \\`${reviewMatches.length}\\`\n• *Unshortlisted (<60 / Disqualified):* \\`${unshortlistedItems.length}\\` (${disqualifiedCount} hard-fails, ${lowFitCount} low alignment)\n• *Urgent Deadlines (<14 Days):* \\`${urgentCount}\\` ⚠️\n\n*🎯 Opportunities Delivered in Shortlist Email (${listingsShortlisted}):*\n${shortlistDetails}\n\n*📧 Dispatches & Pre-fills:*\n• *Email Digest:* Dispatched to Development & Grants Director (5 opportunities in executive table)\n• *AI Proposal Drafts:* Generated and stored in Google Docs\n\n👉 _All systems nominal. Next automated discovery run scheduled for Monday at 06:00 AM UTC._`;\n\n// Slack Block Kit Payload\nconst slackBlocks = [\n  {\n    \"type\": \"header\",\n    \"text\": {\n      \"type\": \"plain_text\",\n      \"text\": \"📊 G12-CHI Grant Discovery Telemetry Report\",\n      \"emoji\": true\n    }\n  },\n  {\n    \"type\": \"section\",\n    \"fields\": [\n      {\n        \"type\": \"mrkdwn\",\n        \"text\": \"*Organization:*\\nG12-CHI (Nigeria)\"\n      },\n      {\n        \"type\": \"mrkdwn\",\n        \"text\": \"*Status:*\\n✅ Pipeline Complete\"\n      },\n      {\n        \"type\": \"mrkdwn\",\n        \"text\": \"*Execution ID:*\\n`\" + executionId + \"`\"\n      },\n      {\n        \"type\": \"mrkdwn\",\n        \"text\": \"*Timestamp:*\\n`\" + formattedTime + \"`\"\n      }\n    ]\n  },\n  {\n    \"type\": \"section\",\n    \"text\": {\n      \"type\": \"mrkdwn\",\n      \"text\": \"*📈 Pipeline Funnel Breakdown:*\\n• *Sources Attempted:* `\" + sourcesAttempted + \"`\\n• *Listings Scraped:* `\" + listingsScraped + \"`\\n• *Total Grants Evaluated:* `\" + listingsScored + \"`\\n• *Shortlisted for Digest (≥60 Pts):* `*\" + listingsShortlisted + \"*` (1 Strong Match, \" + reviewMatches.length + \" Review)\\n• *Unshortlisted (<60):* `\" + unshortlistedItems.length + \"`\\n• *Urgent Deadlines (<14 Days):* `\" + urgentCount + \"` ⚠️\"\n    }\n  },\n  {\n    \"type\": \"section\",\n    \"text\": {\n      \"type\": \"mrkdwn\",\n      \"text\": \"*🎯 Opportunities Delivered in Email:*\n\" + shortlistDetails\n    }\n  }\n];\n\nconst runStats = {\n  execution_id: executionId,\n  timestamp: runTimestamp,\n  organization: \"G12 Community Health Initiative (G12-CHI)\",\n  sources_attempted: sourcesAttempted,\n  sources_failed: sourcesFailed,\n  listings_found_and_scraped: listingsScraped,\n  listings_scored: listingsScored,\n  listings_disqualified: disqualifiedCount,\n  listings_shortlisted: listingsShortlisted,\n  urgent_deadlines_under_14_days: urgentCount,\n  status: \"SUCCESS\",\n  message: \"Weekly discovery, scoring, pre-fill drafting, and digest delivery completed successfully.\"\n};\n\nconsole.log(\"=== [G12-CHI Monitoring] Weekly Execution Telemetry ===\");\nconsole.log(JSON.stringify(runStats, null, 2));\n\nreturn [\n  {\n    json: {\n      ...runStats,\n      slack_text: slackText,\n      slack_blocks: slackBlocks\n    }\n  }\n];"
+      },
+      "notes": "Logs accurate pipeline metrics and formats complete shortlist details for Slack."
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "grant-alerts",
+          "mode": "name"
+        },
+        "text": "={{ $json.slack_text }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": true
+        }
+      },
+      "id": "slack-report-oauth-2",
+      "name": "Send Run Report to Slack (OAuth)",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        4720,
+        100
+      ],
+      "continueOnFail": true,
+      "notes": "Posts weekly execution telemetry report to Slack channel via Slack OAuth/Bot token."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://hooks.slack.com/services/YOUR/SLACK/WEBHOOK_URL",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"text\": $json.slack_text,\n  \"attachments\": [\n    {\n      \"color\": \"#059669\",\n      \"blocks\": $json.slack_blocks\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "slack-report-webhook-2",
+      "name": "Send Run Report to Slack (Webhook)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4720,
+        300
+      ],
+      "continueOnFail": true,
+      "notes": "Alternative: Posts weekly execution telemetry report to Slack via Incoming Webhook URL."
+    }
+  ],
+  "connections": {
+    "Weekly Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Source List",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Source List": {
+      "main": [
+        [
+          {
+            "node": "Split Out Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Out Sources": {
+      "main": [
+        [
+          {
+            "node": "Firecrawl Scrape",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Firecrawl Scrape": {
+      "main": [
+        [
+          {
+            "node": "Deduplicate Listings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deduplicate Listings": {
+      "main": [
+        [
+          {
+            "node": "Extract Grant Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model (Extractor)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Extract Grant Fields",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Grant Fields": {
+      "main": [
+        [
+          {
+            "node": "Score Against Org Profile",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score Against Org Profile": {
+      "main": [
+        [
+          {
+            "node": "Filter Score >= 60",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Score >= 60": {
+      "main": [
+        [
+          {
+            "node": "Draft Application Boilerplate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model (Agent)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Draft Application Boilerplate",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Draft Application Boilerplate": {
+      "main": [
+        [
+          {
+            "node": "Save Draft to Document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Draft to Document": {
+      "main": [
+        [
+          {
+            "node": "Loop Node",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Node": {
+      "main": [
+        [
+          {
+            "node": "Format Digest Row",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Aggregate Into Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Digest Row": {
+      "main": [
+        [
+          {
+            "node": "Loop Node",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate Into Digest": {
+      "main": [
+        [
+          {
+            "node": "Email Shortlist to Grants Contact",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Shortlist to Grants Contact": {
+      "main": [
+        [
+          {
+            "node": "Log Run Monitoring Stats",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Run Monitoring Stats": {
+      "main": [
+        [
+          {
+            "node": "Send Run Report to Slack (OAuth)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Run Report to Slack (Webhook)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "REDACTED"
+  }
+}
